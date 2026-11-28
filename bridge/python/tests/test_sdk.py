@@ -18,7 +18,7 @@ from octpex import (
     System1Metrics,
     HARDWARE_TIER_1_LEGACY_8GB,
 )
-from octpex.adapters import LangGraphArmAdapter, CrewAIArmAdapter, GoogleADKArmAdapter, AutoGenArmAdapter
+from octpex.adapters import LangGraphArmAdapter, CrewAIArmAdapter, GoogleADKArmAdapter, MSAgentFrameworkArmAdapter
 
 
 class TestOctpexPythonSDK(unittest.TestCase):
@@ -196,26 +196,26 @@ class TestOctpexPythonSDK(unittest.TestCase):
         self.assertEqual(res.status, "ESCALATED")
         self.assertTrue(res.metadata.get("escalated"))
 
-    def test_autogen_adapter_success(self):
+    def test_ms_agent_framework_adapter_success(self):
         sub = InMemorySubstrateClient()
         sub.put_artifact("sub://sess/debate_topic", 0, b"Evaluate security vulnerability in auth.go")
 
-        def mock_autogen_debate(context):
+        def mock_ms_agent_workflow(context):
             return {
                 "consensus": "CVE verified and patch proposed",
                 "rounds": context.get("max_rounds", 3),
                 "patch": "validateToken(token)",
             }
 
-        config = ArmConfig(arm_id="arm-autogen-1", capability="security_debate", max_reflex_retries=2)
-        adapter = AutoGenArmAdapter(config, mock_autogen_debate, max_debate_rounds=3, substrate=sub)
+        config = ArmConfig(arm_id="arm-msaf-1", capability="security_debate", max_reflex_retries=2)
+        adapter = MSAgentFrameworkArmAdapter(config, mock_ms_agent_workflow, max_rounds=3, substrate=sub)
 
         # Gate 2 verifier checks for "consensus" in output
         adapter.set_gate2_verifier(lambda out: None if "consensus" in out else "no consensus")
 
         env = NervousEnvelope(
-            envelope_id="env-autogen-1",
-            trace_id="tr-autogen-1",
+            envelope_id="env-msaf-1",
+            trace_id="tr-msaf-1",
             session_id="sess",
             plane="VERTICAL",
             message_type="TASK_DISPATCH",

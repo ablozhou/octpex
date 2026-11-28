@@ -32,8 +32,10 @@ flowchart TD
     style SUB fill:none,stroke-width:1.5px;
 ```
 
-## Running the Example
+## Running the Example (Zero-Code Generic Arms)
+
+Both arms are instantiated automatically from `quickstart_mesh.yaml` and their `arm.yaml` + `SKILL.md` manifests without Go or Python arm code:
 
 ```bash
-go run examples/local_quickstart/main.go
+go run ./cmd/octpex run -config examples/local_quickstart/quickstart_mesh.yaml
 ```

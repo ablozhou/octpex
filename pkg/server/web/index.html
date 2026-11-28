@@ -2,13 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Octpex - Biomimetic Agent Nervous System Dashboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Octpex - Biomimetic Agent Nervous System</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <style>
     :root {
       --bg: #0d1117;
+      --sidebar-bg: #090d13;
       --card-bg: #161b22;
       --border: #30363d;
       --text: #c9d1d9;
+      --muted: #8b949e;
       --accent: #58a6ff;
       --green: #3fb950;
       --purple: #bc8cff;
@@ -17,143 +21,1122 @@
       --btn-hover: #2ea043;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
-    body { background-color: var(--bg); color: var(--text); padding: 24px; }
-    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px; }
-    h1 { font-size: 20px; font-weight: 600; color: #fff; display: flex; align-items: center; gap: 8px; }
-    .badge { background: #238636; color: #fff; font-size: 11px; padding: 2px 8px; border-radius: 12px; font-weight: bold; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    html, body { height: 100%; background-color: var(--bg); color: var(--text); overflow: hidden; }
+
+    /* App Shell: Left Sidebar + Full-Width Right Workspace */
+    .app-shell { display: flex; height: 100vh; width: 100vw; }
+
+    /* Left Sidebar: Top = Dialogue & Sessions, Bottom = Config & Topology */
+    .sidebar {
+      width: 270px;
+      min-width: 240px;
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 14px;
+      gap: 10px;
+    }
+    .brand { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 6px; }
+    .brand-title { font-size: 16px; font-weight: 700; color: #fff; }
+    .badge { background: #238636; color: #fff; font-size: 10px; padding: 2px 7px; border-radius: 10px; font-weight: 700; }
+
+    .new-chat-btn {
+      width: 100%;
+      background: #21262d;
+      border: 1px solid var(--border);
+      color: #fff;
+      padding: 9px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      text-align: left;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .new-chat-btn:hover { background: #30363d; border-color: var(--accent); }
+
+    .nav-item {
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--muted);
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav-item:hover { background: #161b22; color: #fff; }
+    .nav-item.active { background: #1f6feb22; color: var(--accent); font-weight: 600; }
+
+    .sidebar-section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-top: 4px;
+      padding: 0 4px;
+    }
+    .session-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .session-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--text);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .session-item:hover { background: #161b22; }
+    .session-item.active { background: #21262d; color: #fff; font-weight: 600; }
+    .session-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+    .session-del {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-size: 14px;
+      padding: 0 4px;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s, color 0.15s;
+    }
+    .session-item:hover .session-del { opacity: 1; }
+    .session-del:hover { color: #f85149; }
+
+    /* Left Bottom: Settings & Topology */
+    .sidebar-bottom {
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .sidebar-footer {
+      padding-top: 6px;
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* Right Main Workspace (100% Width) */
+    .main-area {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      background: var(--bg);
+    }
+    .topbar {
+      height: 48px;
+      min-height: 48px;
+      border-bottom: 1px solid var(--border);
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+    }
+    .topbar-title { font-weight: 600; color: #fff; }
+    .topbar-meta { color: var(--muted); font-size: 12px; }
+
+    /* Dialogue View: Spans 100% of Right Workspace */
+    .view-chat {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      padding: 14px 20px 16px;
+    }
+    .chat-scroll {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      overflow-y: auto;
+      background: #0a0e14;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .welcome-empty {
+      margin: auto;
+      text-align: center;
+      max-width: 680px;
+      padding: 24px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .welcome-empty h2 { font-size: 24px; color: #fff; font-weight: 600; }
+    .welcome-empty p { font-size: 14px; color: var(--muted); line-height: 1.5; }
+    .chat-chips { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 6px; }
+    .chip {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 12px;
+      padding: 7px 13px;
+      border-radius: 16px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .chip:hover { color: #fff; border-color: var(--accent); background: #21262d; }
+
+    /* Full-width ChatGPT-style conversation rows inside unified output pane */
+    .msg-row {
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg-row-user {
+      background: #1f6feb1a;
+      border: 1px solid #1f6feb44;
+      color: #fff;
+    }
+    .msg-row-assistant {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .msg-role-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      margin-bottom: 4px;
+      color: var(--accent);
+    }
+    .msg-row-assistant .msg-role-label { color: var(--green); }
+    .think-box {
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 6px 10px;
+      margin-bottom: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .think-box summary {
+      cursor: pointer;
+      user-select: none;
+      font-weight: 600;
+      color: #8b949e;
+      outline: none;
+    }
+    .think-box.has-warning summary { color: var(--orange); }
+    .think-body {
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid #30363d66;
+      font-family: monospace;
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: #8b949e;
+      white-space: pre-wrap;
+    }
+    .msg-formal {
+      font-size: 15px;
+      line-height: 1.7;
+      color: #f0f6fc;
+      white-space: pre-wrap;
+    }
+    .msg-meta { font-size: 11px; color: var(--muted); margin-top: 8px; padding-top: 6px; border-top: 1px solid #30363d66; }
+
+    .composer-wrap {
+      width: 100%;
+      border: 1px solid var(--border);
+      background: var(--card-bg);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+      margin-top: 10px;
+    }
+    .composer-wrap:focus-within { border-color: var(--accent); }
+    textarea#chat-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: #fff;
+      font-size: 14px;
+      line-height: 1.5;
+      resize: vertical;
+      min-height: 44px;
+      max-height: 220px;
+      outline: none;
+    }
+
+    button.primary-btn {
+      background: var(--btn-blue);
+      border: none;
+      color: #fff;
+      padding: 9px 18px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+      transition: background 0.15s;
+    }
+    button.primary-btn:hover { background: var(--btn-hover); }
+    button.primary-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    /* Shared Sub-views (Topology & Settings) */
+    .view-panel {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px;
+      display: none;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 20px; }
     .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
-    .card-title { font-size: 13px; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; }
+    .card-title { font-size: 12px; color: var(--muted); text-transform: uppercase; margin-bottom: 8px; }
     .card-value { font-size: 24px; font-weight: 700; color: #fff; }
     .card-sub { font-size: 12px; color: var(--green); margin-top: 4px; }
-    
-    .topology { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 24px; margin-bottom: 24px; }
-    .tier-title { font-size: 14px; font-weight: 600; color: var(--accent); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
-    .box { border: 1px solid var(--border); border-radius: 6px; padding: 12px; margin-bottom: 16px; background: #0d1117; }
+
+    .topology { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 16px; }
+    .tier-title { font-size: 13px; font-weight: 600; color: var(--accent); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .box { border: 1px solid var(--border); border-radius: 6px; padding: 12px; margin-bottom: 16px; background: var(--bg); }
     .arms-container { display: flex; gap: 16px; overflow-x: auto; padding-top: 8px; }
-    .arm-card { flex: 1; min-width: 280px; border: 1px solid var(--border); border-radius: 6px; padding: 14px; background: #161b22; display: flex; flex-direction: column; gap: 8px; }
+    .arm-card { flex: 1; min-width: 260px; border: 1px solid var(--border); border-radius: 6px; padding: 14px; background: var(--card-bg); display: flex; flex-direction: column; gap: 8px; }
     .arm-header { display: flex; justify-content: space-between; align-items: center; }
     .arm-name { font-weight: 600; color: #fff; font-size: 14px; }
     .arm-status { font-size: 11px; color: var(--green); font-weight: 600; display: flex; align-items: center; gap: 4px; }
     .arm-status::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
-    .arm-role { font-size: 12px; color: #8b949e; }
+    .arm-role { font-size: 12px; color: var(--muted); }
     .arm-endpoint { font-size: 11px; color: var(--purple); font-family: monospace; }
     .tags { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
     .tag { font-size: 11px; background: #21262d; border: 1px solid var(--border); padding: 2px 8px; border-radius: 4px; color: var(--accent); font-family: monospace; }
-    .empty-arms { color: #8b949e; font-size: 13px; font-style: italic; padding: 16px; border: 1px dashed var(--border); border-radius: 6px; width: 100%; text-align: center; }
+    .empty-arms { color: var(--muted); font-size: 13px; font-style: italic; padding: 16px; border: 1px dashed var(--border); border-radius: 6px; width: 100%; text-align: center; }
 
-    /* Biomimetic Dialogue Panel */
-    .chat-panel { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 24px; }
-    .chat-history { background: #0d1117; border: 1px solid var(--border); border-radius: 6px; height: 320px; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-    .msg { max-width: 85%; padding: 10px 14px; border-radius: 8px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
-    .msg-user { align-self: flex-end; background: #1f6feb; color: #fff; border-bottom-right-radius: 2px; }
-    .msg-assistant { align-self: flex-start; background: #21262d; border: 1px solid var(--border); color: #c9d1d9; border-bottom-left-radius: 2px; }
-    .msg-meta { font-size: 11px; color: #8b949e; margin-top: 4px; }
-    .chat-chips { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-    .chip { background: #21262d; border: 1px solid var(--border); color: #8b949e; font-size: 12px; padding: 4px 10px; border-radius: 14px; cursor: pointer; transition: all 0.2s; }
-    .chip:hover { color: #fff; border-color: var(--accent); background: #30363d; }
-    .chat-input-bar { display: flex; gap: 8px; margin-top: 12px; }
-    input[type="text"] { flex: 1; background: #0d1117; border: 1px solid var(--border); color: #fff; padding: 10px 14px; border-radius: 6px; font-size: 13px; outline: none; }
-    input[type="text"]:focus { border-color: var(--accent); }
-    button { background: var(--btn-blue); border: none; color: #fff; padding: 10px 20px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; transition: background 0.2s; }
-    button:hover { background: var(--btn-hover); }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .dispatch-box { display: flex; gap: 8px; margin-top: 12px; }
+    input[type="text"], input[type="password"], input[type="number"] {
+      flex: 1;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: #fff;
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      outline: none;
+      width: 100%;
+    }
+    input:focus { border-color: var(--accent); }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 12px; }
+    .field-label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; }
+    #output { margin-top: 12px; font-family: monospace; font-size: 12px; color: var(--accent); white-space: pre-wrap; background: var(--bg); padding: 12px; border-radius: 6px; border: 1px solid var(--border); display: none; max-height: 360px; overflow-y: auto; }
+    pre.cfg-preview { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 12px; font-family: monospace; font-size: 12px; color: var(--text); overflow-x: auto; max-height: 260px; }
 
-    .dispatch-box { display: flex; gap: 8px; margin-top: 16px; }
-    #output { margin-top: 12px; font-family: monospace; font-size: 12px; color: var(--accent); white-space: pre-wrap; background: #0d1117; padding: 12px; border-radius: 6px; border: 1px solid var(--border); display: none; }
+    /* Settings Sub-Menu Tabs & CRUD Tables */
+    .settings-tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 16px; padding-bottom: 8px; }
+    .settings-tab {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 7px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .settings-tab:hover { color: #fff; background: #21262d; }
+    .settings-tab.active { color: var(--accent); background: #1f6feb22; border-color: #1f6feb44; }
+    table.crud-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.crud-table th, table.crud-table td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    table.crud-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    .btn-sm { background: #21262d; border: 1px solid var(--border); color: var(--text); padding: 4px 9px; border-radius: 5px; cursor: pointer; font-size: 11px; margin-right: 4px; }
+    .btn-sm:hover { border-color: var(--accent); color: #fff; }
+    .btn-danger:hover { border-color: #f85149; color: #f85149; }
+    select.cfg-select { background: var(--bg); border: 1px solid var(--border); color: #fff; padding: 8px 10px; border-radius: 6px; font-size: 13px; width: 100%; outline: none; }
   </style>
 </head>
 <body>
-  <header>
-    <h1>Octpex Biomimetic Agent Nervous System <span class="badge">LIVE KERNEL</span></h1>
-    <div style="font-size: 13px; color: #8b949e;">Multi-Tier Autonomous Runtime Topology</div>
-  </header>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-title">Octpex</span>
+        <span class="badge">LIVE KERNEL</span>
+      </div>
 
-  <div class="grid">
-    <div class="card">
-      <div class="card-title">Edge Decoupling Ratio</div>
-      <div class="card-value" id="val-decoupling">0%</div>
-      <div class="card-sub">Share of completed and escalated tasks</div>
-    </div>
-    <div class="card">
-      <div class="card-title">Estimated Cloud Tokens Saved</div>
-      <div class="card-value" id="val-tokens">0</div>
-      <div class="card-sub">vs. Commercial Frontier Baseline</div>
-    </div>
-    <div class="card">
-      <div class="card-title">Estimated Cost Savings</div>
-      <div class="card-value" id="val-cost">$0.00 USD</div>
-      <div class="card-sub">Estimated against 1,500 cloud tokens per resolved task</div>
-    </div>
-    <div class="card">
-      <div class="card-title">Active Octo-Arms</div>
-      <div class="card-value" id="val-arms">0</div>
-      <div class="card-sub">Workers with a current heartbeat</div>
+      <!-- Left Top: Dialogue & History Sessions -->
+      <button class="new-chat-btn" onclick="createNewSession()">+ New Chat</button>
+
+      <div class="nav-item active" id="nav-chat" onclick="switchView('chat')">
+        <span>Dialogue</span>
+        <span style="font-size:11px;">/chat</span>
+      </div>
+
+      <div class="sidebar-section-label">Chat Sessions</div>
+      <div class="session-list" id="session-list"></div>
+
+      <!-- Left Bottom: Settings, Topology & System Config -->
+      <div class="sidebar-bottom">
+        <div class="sidebar-section-label" style="margin-bottom:2px;">System &amp; Config</div>
+        <div class="nav-item" id="nav-topology" onclick="switchView('topology')">
+          <span>Topology &amp; Arms</span>
+          <span id="sidebar-arm-count" style="font-size:11px; color:var(--green);">0</span>
+        </div>
+        <div class="nav-item" id="nav-settings" onclick="switchView('settings')">
+          <span>Settings &amp; Config</span>
+          <span style="font-size:11px;">API / SLM / Paths</span>
+        </div>
+        <div class="sidebar-footer">
+          <span>Octo-Brain</span>
+          <span style="color:var(--green);">ONLINE</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Main Workspace -->
+    <main class="main-area">
+      <div class="topbar">
+        <span class="topbar-title" id="topbar-title">Octpex Biomimetic Agent Nervous System</span>
+        <span class="topbar-meta" id="topbar-meta">Interactive Biomimetic Dialogue • POST /api/v1/chat</span>
+      </div>
+
+      <!-- View 1: Full-Width Unified Dialogue -->
+      <section class="view-chat" id="view-chat">
+        <div class="chat-scroll" id="chat-history"></div>
+        <div class="composer-wrap">
+          <textarea id="chat-input" placeholder="Ask Octpex (e.g. '分析一下文档docs/PRD_CN.md', 'Analyze docs/PRD.md', 'Weather in Beijing')..." onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendChatMessage(); }"></textarea>
+          <button class="primary-btn" id="chat-send-btn" onclick="sendChatMessage()">Send</button>
+        </div>
+      </section>
+
+      <!-- View 2: Topology & Raw Dispatch -->
+      <section class="view-panel" id="view-topology">
+        <div class="grid">
+          <div class="card">
+            <div class="card-title">Active Octo-Arms</div>
+            <div class="card-value" id="val-arms">0</div>
+            <div class="card-sub">Workers with a current heartbeat</div>
+          </div>
+        </div>
+
+        <div class="topology">
+          <div class="tier-title">1. OCTO-BRAIN (Central Frontier Reasoning &amp; Global Orchestrator)</div>
+          <div class="box">
+            <div style="font-size: 13px;"><strong>Frontier Model:</strong> OpenAI/Gemini/Claude/Ollama Provider | <strong>Arbitration:</strong> Dynamic MCP Synthesizer &amp; HITL Ready</div>
+          </div>
+
+          <div class="tier-title">2. BASAL NERVE RING (Shared Data Substrate &amp; Tool Registry)</div>
+          <div class="box">
+            <div style="font-size: 13px;"><strong>Data Substrate:</strong> sub:// (Atomic CAS Versioning) | <strong>Dynamic Tool Box:</strong> AbloEx Pre-Admission AST Scanned</div>
+          </div>
+
+          <div class="tier-title" style="display: flex; justify-content: space-between; align-items: center;">
+            <span>3. OCTO-ARMS MESH (Horizontal Tentacles &amp; Edge Ganglia)</span>
+            <button class="primary-btn" onclick="openMountModal()" style="padding: 5px 12px; font-size: 11px;">+ Mount Generic Arm</button>
+          </div>
+          <div class="arms-container" id="arms-mesh">
+            <div class="empty-arms">Discovering registered arms...</div>
+          </div>
+
+          <div style="margin-top: 24px;">
+            <div class="tier-title">Dispatch Raw Envelope to Nervous Bus</div>
+            <div class="dispatch-box">
+              <input type="text" id="target-cap" value="analyze-document" placeholder="Target Capability (e.g. analyze-document)">
+              <button class="primary-btn" onclick="dispatchTask()">Dispatch Raw Envelope</button>
+            </div>
+            <div id="output"></div>
+          </div>
+
+          <div style="margin-top: 24px;">
+            <div class="tier-title" style="display: flex; justify-content: space-between; align-items: center;">
+              <span>Live Nervous Pulse Stream (SSE: /api/v1/events)</span>
+              <span style="font-size: 11px; color: var(--green); text-transform: none; font-weight: normal;">SSE STREAM</span>
+            </div>
+            <div id="event-feed" style="background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 12px; height: 180px; overflow-y: auto; font-family: monospace; font-size: 11px; display: flex; flex-direction: column; gap: 4px;">
+              <div style="color: var(--muted);">[System] Listening for real-time nervous envelope pulses...</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 3: Settings & Runtime Config (Sub-Menu Tabs) -->
+      <section class="view-panel" id="view-settings">
+        <div class="settings-tabs">
+          <button class="settings-tab active" id="stab-models" onclick="switchSettingsTab('models')">Models (LLM &amp; SLM)</button>
+          <button class="settings-tab" id="stab-arms" onclick="switchSettingsTab('arms')">Arms &amp; Auth</button>
+          <button class="settings-tab" id="stab-system" onclick="switchSettingsTab('system')">Discovery &amp; System</button>
+        </div>
+
+        <!-- Tab 1: Unified Models CRUD -->
+        <div id="spanel-models">
+          <div class="topology">
+            <div class="tier-title" style="display:flex; justify-content:space-between; align-items:center;">
+              <span>Model Registry (Central Brain LLM &amp; Edge Ganglion SLM)</span>
+              <button class="primary-btn" onclick="openModelModal()" style="padding:5px 12px; font-size:11px;">+ Add Model</button>
+            </div>
+            <table class="crud-table">
+              <thead>
+                <tr><th>Tier</th><th>ID</th><th>Provider</th><th>Model</th><th>Base URL</th><th>API Key</th><th>Status</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="models-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 2: Arms CRUD & Admission Key -->
+        <div id="spanel-arms" style="display:none;">
+          <div class="topology">
+            <div class="tier-title">Arm Admission Key (Security Gate for Registration &amp; Mounting)</div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+              <input type="password" id="cfg-arm-auth-key" placeholder="Set Arm Admission Key (empty = local dev mode without key)" style="max-width:420px;">
+              <button class="primary-btn" onclick="saveArmAuthKey()">Save Admission Key</button>
+              <span id="cfg-arm-auth-status" style="font-size:12px; color:var(--muted);"></span>
+            </div>
+          </div>
+          <div class="topology">
+            <div class="tier-title" style="display:flex; justify-content:space-between; align-items:center;">
+              <span>Registered &amp; Configured Arms</span>
+              <button class="primary-btn" onclick="openMountModal()" style="padding:5px 12px; font-size:11px;">+ Add Generic Arm</button>
+            </div>
+            <table class="crud-table">
+              <thead>
+                <tr><th>Arm ID</th><th>Role</th><th>Driver</th><th>Capabilities</th><th>SLM</th><th>Status</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="arms-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 3: Discovery Paths (Editable) & Kernel Topology (Read-Only) -->
+        <div id="spanel-system" style="display:none;">
+          <div class="topology">
+            <div class="tier-title">User Arms Discovery Paths (Editable)</div>
+            <div class="form-grid">
+              <div><span class="field-label">Scan Paths (comma-separated)</span><input type="text" id="cfg-scan-paths" placeholder="arms, examples/blog_publish_mesh/arms"></div>
+              <div><span class="field-label">Scan Interval (ms)</span><input type="number" id="cfg-scan-interval" placeholder="10000"></div>
+            </div>
+            <div style="display:flex; align-items:center; gap:12px;">
+              <button class="primary-btn" onclick="saveDiscoveryConfig()">Save Discovery Config</button>
+              <span id="cfg-save-status" style="font-size:12px; color:var(--muted);"></span>
+            </div>
+          </div>
+          <div class="topology">
+            <div class="tier-title">Kernel Topology (Read-Only)</div>
+            <pre class="cfg-preview" id="cfg-system-readonly">Loading...</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Add / Edit Model Modal -->
+  <div id="model-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.65); z-index:100; align-items:center; justify-content:center;">
+    <div style="background:var(--card-bg); border:1px solid var(--border); border-radius:8px; padding:20px; width:460px; max-width:92vw; display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="color:var(--accent);" id="mm-title">Add Model</strong>
+        <button class="primary-btn" onclick="closeModelModal()" style="background:#30363d; padding:4px 10px;">Close</button>
+      </div>
+      <div>
+        <span class="field-label">Model Role / Tier</span>
+        <select id="mm-tier" class="cfg-select">
+          <option value="brain">Central Brain Model (LLM)</option>
+          <option value="slm">Edge Ganglion Model (SLM)</option>
+        </select>
+      </div>
+      <div>
+        <span class="field-label">Provider Preset</span>
+        <select id="mm-preset" class="cfg-select" onchange="applyProviderPreset()">
+          <option value="ollama">Ollama (Local)</option>
+          <option value="openai">OpenAI (ChatGPT)</option>
+          <option value="gemini">Google Gemini</option>
+          <option value="anthropic">Anthropic Claude</option>
+          <option value="deepseek">DeepSeek</option>
+          <option value="custom">Custom (Manual Config)</option>
+        </select>
+      </div>
+      <input type="text" id="mm-id" placeholder="Alias ID (e.g. qwen3.5-4b or gpt-4o)">
+      <input type="text" id="mm-provider" placeholder="Provider / Engine (ollama, openai, gemini, anthropic, deepseek)">
+      <input type="text" id="mm-baseurl" placeholder="Base URL (e.g. http://localhost:11434)">
+      <input type="password" id="mm-apikey" placeholder="API Key (optional for local Ollama)">
+      <input type="text" id="mm-apikey-env" placeholder="API Key Env Var (optional, e.g. OPENAI_API_KEY)">
+      <div style="display:flex; gap:8px; align-items:center;">
+        <input type="text" id="mm-model" placeholder="Model Name (click Fetch Models or type)">
+        <button class="btn-sm" onclick="fetchProviderModels()" style="white-space:nowrap; padding:8px 10px;">Fetch Models</button>
+      </div>
+      <select id="mm-model-select" class="cfg-select" style="display:none;" onchange="if(this.value) document.getElementById('mm-model').value = this.value;">
+      </select>
+      <input type="text" id="mm-purpose" placeholder="Purpose / Description">
+      <label style="font-size:12px; color:var(--muted);"><input type="checkbox" id="mm-active" checked> Set as Active / Default for this tier</label>
+      <div id="mm-status" style="font-size:12px; color:var(--muted);"></div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn-sm" onclick="testModelModal()" style="padding:9px 14px; font-size:13px;">Test ("Hi")</button>
+        <button class="primary-btn" onclick="submitModel()" style="flex:1;">Save Model</button>
+      </div>
     </div>
   </div>
 
-  <!-- Biomimetic Dialogue Panel (Chat Box) -->
-  <div class="chat-panel">
-    <div class="tier-title" style="display: flex; justify-content: space-between; align-items: center;">
-      <span>Interactive Biomimetic Dialogue / Task Delegation</span>
-      <span style="font-size: 12px; color: #8b949e; text-transform: none; font-weight: normal;">Route: POST /api/v1/chat</span>
-    </div>
-    <div class="chat-history" id="chat-history">
-      <div class="msg msg-assistant">
-        Hello, I am Octpex Distributed Agent.
-        <div class="msg-meta">System Ready • Central Brain Listening</div>
+  <!-- Hot-Injection / Edit Arm Modal -->
+  <div id="mount-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.65); z-index:100; align-items:center; justify-content:center;">
+    <div style="background:var(--card-bg); border:1px solid var(--border); border-radius:8px; padding:20px; width:460px; max-width:92vw; display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="color:var(--accent);">Add / Edit Generic Arm</strong>
+        <button class="primary-btn" onclick="closeMountModal()" style="background:#30363d; padding:4px 10px;">Close</button>
       </div>
-    </div>
-    <div class="chat-chips">
-      <span class="chip" onclick="fillAndSend('Analyze project documents in docs directory')">Analyze Docs (docs/)</span>
-      <span class="chip" onclick="fillAndSend('Analyze document docs/PRD.md and extract action items')">Action Items (PRD.md)</span>
-      <span class="chip" onclick="fillAndSend('Weather in Beijing')">Beijing Temperature</span>
-      <span class="chip" onclick="fillAndSend('Weather in Tokyo in dual unit')">Tokyo Weather (Dual)</span>
-      <span class="chip" onclick="fillAndSend('Process logs: 2026-11-21 INFO [Order] Init\n2026-11-21 ERROR [Pay] Timeout')">Process Logs (Log Processing)</span>
-    </div>
-    <div class="chat-input-bar">
-      <input type="text" id="chat-input" placeholder="Enter natural language command (e.g. 'Analyze docs/PRD.md', 'Weather in Beijing', or 'Process logs')..." onkeydown="if(event.key==='Enter') sendChatMessage()">
-      <button id="chat-send-btn" onclick="sendChatMessage()">Send</button>
-    </div>
-  </div>
-
-  <div class="topology">
-    <div class="tier-title">1. OCTO-BRAIN (Central Frontier Reasoning & Global Orchestrator)</div>
-    <div class="box">
-      <div style="font-size: 13px;"><strong>Frontier Model:</strong> OpenAI/Gemini/Claude REST Provider | <strong>Arbitration:</strong> Dynamic MCP Synthesizer & HITL Ready</div>
-    </div>
-
-    <div class="tier-title">2. BASAL NERVE RING (Shared Data Substrate & Tool Registry)</div>
-    <div class="box">
-      <div style="font-size: 13px;"><strong>Data Substrate:</strong> sub:// (Atomic CAS Versioning) | <strong>Dynamic Tool Box:</strong> AbloEx Pre-Admission AST Scanned</div>
-    </div>
-
-    <div class="tier-title">3. OCTO-ARMS MESH (Horizontal Tentacles & Edge Ganglia)</div>
-    <div class="arms-container" id="arms-mesh">
-      <div class="empty-arms">Discovering registered arms...</div>
-    </div>
-
-    <div style="margin-top: 24px;">
-      <div class="tier-title">Dispatch Raw Envelope to Nervous Bus</div>
-      <div class="dispatch-box">
-        <input type="text" id="target-cap" value="get_current_temperature" placeholder="Target Capability (e.g. get_current_temperature)">
-        <button onclick="dispatchTask()">Dispatch Raw Envelope</button>
+      <input type="text" id="m-arm-id" placeholder="Arm ID (e.g. arm-sql-reviewer)">
+      <input type="text" id="m-role-name" placeholder="Role Name (e.g. SQL Query Reviewer)">
+      <input type="text" id="m-caps" placeholder="Capabilities comma-separated (e.g. review-sql)">
+      <input type="text" id="m-slm" placeholder="SLM Model (optional, e.g. qwen3.5:4b or none)">
+      <input type="password" id="m-auth-key" placeholder="Arm Admission Key (required if server key is set)">
+      <div style="font-size:12px; color:var(--muted); display:flex; gap:12px; flex-wrap:wrap;">
+        <label><input type="checkbox" class="m-tool" value="read_file" checked> read_file</label>
+        <label><input type="checkbox" class="m-tool" value="write_file"> write_file</label>
+        <label><input type="checkbox" class="m-tool" value="list_dir" checked> list_dir</label>
+        <label><input type="checkbox" class="m-tool" value="env_info"> env_info</label>
+        <label><input type="checkbox" id="m-persist"> Save to arms/</label>
       </div>
-      <div id="output"></div>
-    </div>
-
-    <div style="margin-top: 24px;">
-      <div class="tier-title" style="display: flex; justify-content: space-between; align-items: center;">
-        <span>Live Nervous Pulse Stream (SSE: /api/v1/events)</span>
-        <span style="font-size: 11px; color: var(--green); text-transform: none; font-weight: normal;">SSE STREAM</span>
-      </div>
-      <div id="event-feed" style="background: #0d1117; border: 1px solid var(--border); border-radius: 6px; padding: 12px; height: 160px; overflow-y: auto; font-family: monospace; font-size: 11px; display: flex; flex-direction: column; gap: 4px;">
-        <div style="color: #8b949e;">[System] Listening for real-time nervous envelope pulses...</div>
-      </div>
+      <textarea id="m-agent" rows="2" placeholder="Optional AGENT.md persona/rules..." style="background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px; font-family:monospace; font-size:12px;"></textarea>
+      <textarea id="m-skill" rows="4" placeholder="SKILL.md instructions..." style="background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px; font-family:monospace; font-size:12px;"></textarea>
+      <div id="m-status" style="font-size:12px; color:var(--muted);"></div>
+      <button class="primary-btn" onclick="submitMountArm()">Save &amp; Mount Arm</button>
     </div>
   </div>
 
   <script>
+    const STORAGE_KEY = 'octpex_chat_sessions_v1';
+    let sessions = [];
+    let activeSessionId = null;
+
+    function loadSessions() {
+      try {
+        sessions = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+      } catch (e) { sessions = []; }
+      if (!Array.isArray(sessions) || sessions.length === 0) {
+        createNewSession(false);
+      } else {
+        activeSessionId = sessions[0].id;
+      }
+      renderSessions();
+      renderActiveChat();
+    }
+
+    function saveSessions() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.slice(0, 30))); } catch (e) {}
+    }
+
+    function createNewSession(switchToChat = true) {
+      const s = { id: 'sess-' + Date.now(), title: 'New Chat', messages: [] };
+      sessions.unshift(s);
+      activeSessionId = s.id;
+      saveSessions();
+      renderSessions();
+      renderActiveChat();
+      if (switchToChat) switchView('chat');
+    }
+
+    function selectSession(id) {
+      activeSessionId = id;
+      renderSessions();
+      renderActiveChat();
+      switchView('chat');
+    }
+
+    function deleteSession(ev, id) {
+      ev.stopPropagation();
+      sessions = sessions.filter(s => s.id !== id);
+      if (sessions.length === 0) {
+        createNewSession(false);
+        return;
+      }
+      if (activeSessionId === id) activeSessionId = sessions[0].id;
+      saveSessions();
+      renderSessions();
+      renderActiveChat();
+    }
+
+    function getActiveSession() {
+      return sessions.find(s => s.id === activeSessionId) || sessions[0];
+    }
+
+    function renderSessions() {
+      const list = document.getElementById('session-list');
+      list.innerHTML = '';
+      sessions.forEach(s => {
+        const row = document.createElement('div');
+        row.className = 'session-item' + (s.id === activeSessionId ? ' active' : '');
+        row.onclick = () => selectSession(s.id);
+
+        const title = document.createElement('span');
+        title.className = 'session-title';
+        title.textContent = s.title || 'New Chat';
+
+        const del = document.createElement('button');
+        del.className = 'session-del';
+        del.textContent = '×';
+        del.title = 'Delete session';
+        del.onclick = (e) => deleteSession(e, s.id);
+
+        row.appendChild(title);
+        row.appendChild(del);
+        list.appendChild(row);
+      });
+    }
+
+    function renderActiveChat() {
+      const history = document.getElementById('chat-history');
+      const s = getActiveSession();
+      history.innerHTML = '';
+
+      if (!s || s.messages.length === 0) {
+        history.innerHTML = `
+          <div class="welcome-empty" id="welcome-empty">
+            <h2>Octpex Distributed Agent</h2>
+            <p>Delegate tasks in natural language. Octo-Brain routes to specialized edge arms and returns distilled results.</p>
+            <div class="chat-chips">
+              <span class="chip" onclick="fillAndSend('Analyze project documents in docs directory')">Analyze Docs (docs/)</span>
+              <span class="chip" onclick="fillAndSend('Analyze document docs/PRD.md and extract action items')">Action Items (PRD.md)</span>
+              <span class="chip" onclick="fillAndSend('分析一下文档docs/PRD_CN.md')">分析中文文档 (PRD_CN.md)</span>
+              <span class="chip" onclick="fillAndSend('Weather in Beijing')">Beijing Temperature</span>
+              <span class="chip" onclick="fillAndSend('Process logs: 2026-11-21 INFO [Order] Init\\n2026-11-21 ERROR [Pay] Timeout')">Process Logs</span>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      s.messages.forEach(m => appendMessageDOM(m.role, m.content, m.meta, m.thinking, m.hasWarning));
+      history.scrollTop = history.scrollHeight;
+    }
+
+    function appendMessageDOM(role, content, meta, thinking, hasWarning) {
+      const history = document.getElementById('chat-history');
+      const welcome = document.getElementById('welcome-empty');
+      if (welcome) welcome.remove();
+
+      const row = document.createElement('div');
+      row.className = 'msg-row ' + (role === 'user' ? 'msg-row-user' : 'msg-row-assistant');
+
+      const label = document.createElement('div');
+      label.className = 'msg-role-label';
+      label.textContent = role === 'user' ? 'You' : 'Octpex';
+      row.appendChild(label);
+
+      let thinkDetails = null;
+      let thinkBody = null;
+      if (role !== 'user') {
+        thinkDetails = document.createElement('details');
+        thinkDetails.className = 'think-box' + (hasWarning ? ' has-warning' : '');
+        if (hasWarning) thinkDetails.open = true;
+        const summary = document.createElement('summary');
+        summary.textContent = hasWarning ? 'Thinking & Diagnostics (Notice)' : 'Thinking / Execution Trace';
+        thinkBody = document.createElement('div');
+        thinkBody.className = 'think-body';
+        thinkBody.textContent = thinking || '';
+        thinkDetails.appendChild(summary);
+        thinkDetails.appendChild(thinkBody);
+        if (!thinking) thinkDetails.style.display = 'none';
+        row.appendChild(thinkDetails);
+      }
+
+      const body = document.createElement('div');
+      body.className = 'msg-formal';
+      body.textContent = content;
+      row.appendChild(body);
+
+      if (meta) {
+        const metaEl = document.createElement('div');
+        metaEl.className = 'msg-meta';
+        metaEl.textContent = meta;
+        row.appendChild(metaEl);
+      }
+      history.appendChild(row);
+      history.scrollTop = history.scrollHeight;
+      return { row, body, thinkDetails, thinkBody };
+    }
+
+    function switchView(view) {
+      document.getElementById('view-chat').style.display = view === 'chat' ? 'flex' : 'none';
+      document.getElementById('view-topology').style.display = view === 'topology' ? 'block' : 'none';
+      document.getElementById('view-settings').style.display = view === 'settings' ? 'block' : 'none';
+
+      document.getElementById('nav-chat').classList.toggle('active', view === 'chat');
+      document.getElementById('nav-topology').classList.toggle('active', view === 'topology');
+      document.getElementById('nav-settings').classList.toggle('active', view === 'settings');
+
+      if (view === 'chat') {
+        document.getElementById('topbar-meta').innerText = 'Interactive Biomimetic Dialogue • POST /api/v1/chat';
+      } else if (view === 'topology') {
+        document.getElementById('topbar-meta').innerText = 'Multi-Tier Autonomous Runtime Topology';
+      } else {
+        document.getElementById('topbar-meta').innerText = 'Runtime Configuration • GET/POST /api/v1/config';
+        loadRuntimeConfig();
+      }
+    }
+
+    function switchSettingsTab(tab) {
+      ['models', 'arms', 'system'].forEach(t => {
+        document.getElementById('spanel-' + t).style.display = t === tab ? 'block' : 'none';
+        document.getElementById('stab-' + t).classList.toggle('active', t === tab);
+      });
+    }
+
+    async function loadRuntimeConfig() {
+      try {
+        const [cfgRes, modRes, armsRes] = await Promise.all([
+          fetch('/api/v1/config'),
+          fetch('/api/v1/models'),
+          fetch('/api/v1/arms')
+        ]);
+        const cfg = await cfgRes.json();
+        const modData = await modRes.json();
+        const armsData = await armsRes.json();
+
+        const disc = cfg.arm_discovery || {};
+        document.getElementById('cfg-scan-paths').value = (disc.paths || []).join(', ');
+        document.getElementById('cfg-scan-interval').value = disc.scan_interval_ms ?? 10000;
+        document.getElementById('cfg-system-readonly').textContent = JSON.stringify(cfg.system || {}, null, 2);
+        document.getElementById('cfg-arm-auth-status').textContent = cfg.arm_admission_key_configured ? 'Admission key enabled' : 'Open local dev mode (no key set)';
+
+        renderModelsTable(modData.models || []);
+        renderArmsTable(armsData.arms || []);
+      } catch (e) {}
+    }
+
+    function renderModelsTable(models) {
+      const tbody = document.getElementById('models-tbody');
+      tbody.innerHTML = '';
+      if (models.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" style="color:var(--muted);">No models configured. Click + Add Model.</td></tr>';
+        return;
+      }
+      models.forEach(m => {
+        const tr = document.createElement('tr');
+        const tierLabel = m.tier === 'brain' ? '<span class="tag">BRAIN (LLM)</span>' : '<span class="tag" style="color:var(--purple);">EDGE (SLM)</span>';
+        const statusBadge = m.is_active ? '<span style="color:var(--green); font-weight:600;">ACTIVE</span>' : '<span style="color:var(--muted);">Standby</span>';
+        tr.innerHTML = '<td>' + tierLabel + '</td><td>' + m.id + '</td><td>' + (m.provider || '-') + '</td><td>' + m.model + '</td><td style="font-family:monospace;">' + (m.base_url || '-') + '</td><td>' + (m.api_key_configured ? 'Set' : 'None') + '</td><td>' + statusBadge + '</td><td></td>';
+        const actCell = tr.lastChild;
+        if (!m.is_active) {
+          const bAct = document.createElement('button');
+          bAct.className = 'btn-sm';
+          bAct.textContent = 'Activate';
+          bAct.onclick = () => activateModel(m);
+          actCell.appendChild(bAct);
+        }
+        const bTest = document.createElement('button');
+        bTest.className = 'btn-sm';
+        bTest.textContent = 'Test';
+        bTest.onclick = () => testModelRow(m, bTest);
+        actCell.appendChild(bTest);
+
+        const bEdit = document.createElement('button');
+        bEdit.className = 'btn-sm';
+        bEdit.textContent = 'Edit';
+        bEdit.onclick = () => openModelModal(m);
+        actCell.appendChild(bEdit);
+
+        if (m.id !== 'active-frontier') {
+          const bDel = document.createElement('button');
+          bDel.className = 'btn-sm btn-danger';
+          bDel.textContent = 'Delete';
+          bDel.onclick = () => deleteModel(m);
+          actCell.appendChild(bDel);
+        }
+        tbody.appendChild(tr);
+      });
+    }
+
+    const PROVIDER_PRESETS = {
+      ollama:    { provider: 'ollama',    base_url: 'http://localhost:11434',                            api_key_env: '' },
+      openai:    { provider: 'openai',    base_url: 'https://api.openai.com/v1',                         api_key_env: 'OPENAI_API_KEY' },
+      gemini:    { provider: 'gemini',    base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', api_key_env: 'GEMINI_API_KEY' },
+      anthropic: { provider: 'anthropic', base_url: 'https://api.anthropic.com/v1',                      api_key_env: 'ANTHROPIC_API_KEY' },
+      deepseek:  { provider: 'deepseek',  base_url: 'https://api.deepseek.com/v1',                       api_key_env: 'DEEPSEEK_API_KEY' },
+      custom:    { provider: '',          base_url: '',                                                  api_key_env: '' }
+    };
+
+    function applyProviderPreset() {
+      const key = document.getElementById('mm-preset').value;
+      const p = PROVIDER_PRESETS[key] || PROVIDER_PRESETS.custom;
+      const custom = key === 'custom';
+      document.getElementById('mm-provider').value = p.provider;
+      document.getElementById('mm-baseurl').value = p.base_url;
+      document.getElementById('mm-apikey-env').value = p.api_key_env;
+      document.getElementById('mm-provider').readOnly = !custom;
+      document.getElementById('mm-baseurl').readOnly = !custom;
+    }
+
+    async function fetchProviderModels() {
+      const st = document.getElementById('mm-status');
+      st.style.color = 'var(--muted)';
+      st.textContent = 'Fetching available models...';
+      try {
+        const res = await fetch('/api/v1/models/discover', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            id: document.getElementById('mm-id').value.trim(),
+            tier: document.getElementById('mm-tier').value,
+            provider: document.getElementById('mm-provider').value.trim(),
+            base_url: document.getElementById('mm-baseurl').value.trim(),
+            api_key: document.getElementById('mm-apikey').value.trim(),
+            api_key_env: document.getElementById('mm-apikey-env').value.trim()
+          })
+        });
+        if (!res.ok) {
+          st.style.color = '#f85149';
+          st.textContent = 'Fetch failed: ' + (await res.text());
+          return;
+        }
+        const data = await res.json();
+        const models = data.models || [];
+        const sel = document.getElementById('mm-model-select');
+        sel.innerHTML = '';
+        if (models.length > 0) {
+          const placeholder = document.createElement('option');
+          placeholder.value = '';
+          placeholder.textContent = '-- Select fetched model (' + models.length + ') --';
+          sel.appendChild(placeholder);
+          models.forEach(name => {
+            const opt = document.createElement('option');
+            opt.value = name;
+            opt.textContent = name;
+            sel.appendChild(opt);
+          });
+          sel.style.display = 'block';
+          if (!document.getElementById('mm-model').value) {
+            document.getElementById('mm-model').value = models[0];
+            sel.value = models[0];
+          }
+        } else {
+          sel.style.display = 'none';
+        }
+        st.style.color = 'var(--green)';
+        st.textContent = 'Fetched ' + models.length + ' model(s). Select from the dropdown below.';
+      } catch (e) {
+        st.style.color = '#f85149';
+        st.textContent = 'Fetch error: ' + e;
+      }
+    }
+
+    async function testModelModal() {
+      const st = document.getElementById('mm-status');
+      st.style.color = 'var(--muted)';
+      st.textContent = 'Sending "Hi" probe...';
+      try {
+        const res = await fetch('/api/v1/models/test', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            id: document.getElementById('mm-id').value.trim(),
+            tier: document.getElementById('mm-tier').value,
+            provider: document.getElementById('mm-provider').value.trim(),
+            base_url: document.getElementById('mm-baseurl').value.trim(),
+            model: document.getElementById('mm-model').value.trim(),
+            api_key: document.getElementById('mm-apikey').value.trim(),
+            api_key_env: document.getElementById('mm-apikey-env').value.trim()
+          })
+        });
+        const data = await res.json();
+        if (data.status === 'OK') {
+          st.style.color = 'var(--green)';
+          st.textContent = 'Connected! (' + data.latency_ms + 'ms) Reply: ' + (data.reply || 'OK');
+        } else {
+          st.style.color = '#f85149';
+          st.textContent = 'Failed (' + data.latency_ms + 'ms): ' + (data.error || 'unknown error');
+        }
+      } catch (e) {
+        st.style.color = '#f85149';
+        st.textContent = 'Test error: ' + e;
+      }
+    }
+
+    async function testModelRow(m, btn) {
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '...';
+      try {
+        const res = await fetch('/api/v1/models/test', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ id: m.id, tier: m.tier })
+        });
+        const data = await res.json();
+        if (data.status === 'OK') {
+          btn.style.borderColor = 'var(--green)';
+          btn.style.color = 'var(--green)';
+          btn.textContent = 'OK (' + data.latency_ms + 'ms)';
+        } else {
+          btn.style.borderColor = '#f85149';
+          btn.style.color = '#f85149';
+          btn.textContent = 'FAIL';
+          alert('Model test failed for ' + m.id + ': ' + (data.error || 'unknown error'));
+        }
+      } catch (e) {
+        btn.textContent = 'ERR';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function openModelModal(m) {
+      document.getElementById('model-modal').style.display = 'flex';
+      document.getElementById('mm-status').textContent = '';
+      const sel = document.getElementById('mm-model-select');
+      sel.innerHTML = '';
+      sel.style.display = 'none';
+      document.getElementById('mm-title').textContent = m ? ('Edit Model: ' + m.id) : 'Add Model';
+      document.getElementById('mm-tier').value = m ? m.tier : 'brain';
+      const prov = m ? (m.provider || 'custom') : 'ollama';
+      const presetEl = document.getElementById('mm-preset');
+      presetEl.value = PROVIDER_PRESETS[prov] ? prov : 'custom';
+      if (!m) {
+        applyProviderPreset();
+      } else {
+        document.getElementById('mm-provider').readOnly = false;
+        document.getElementById('mm-baseurl').readOnly = false;
+      }
+      document.getElementById('mm-id').value = m ? (m.id === 'active-frontier' ? 'default-brain' : m.id) : '';
+      document.getElementById('mm-provider').value = m ? (m.provider || '') : 'ollama';
+      document.getElementById('mm-model').value = m ? (m.model || '') : '';
+      document.getElementById('mm-baseurl').value = m ? (m.base_url || '') : 'http://localhost:11434';
+      document.getElementById('mm-apikey').value = '';
+      document.getElementById('mm-apikey-env').value = m ? (m.api_key_env || '') : '';
+      document.getElementById('mm-purpose').value = m ? (m.purpose || '') : '';
+      document.getElementById('mm-active').checked = m ? !!m.is_active : true;
+    }
+    function closeModelModal() {
+      document.getElementById('model-modal').style.display = 'none';
+    }
+    async function submitModel() {
+      const st = document.getElementById('mm-status');
+      st.textContent = 'Saving...';
+      const res = await fetch('/api/v1/models', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          id: document.getElementById('mm-id').value.trim(),
+          tier: document.getElementById('mm-tier').value,
+          provider: document.getElementById('mm-provider').value.trim(),
+          model: document.getElementById('mm-model').value.trim(),
+          base_url: document.getElementById('mm-baseurl').value.trim(),
+          api_key: document.getElementById('mm-apikey').value.trim(),
+          api_key_env: document.getElementById('mm-apikey-env').value.trim(),
+          purpose: document.getElementById('mm-purpose').value.trim(),
+          set_active: document.getElementById('mm-active').checked
+        })
+      });
+      if (!res.ok) { st.style.color = '#f85149'; st.textContent = await res.text(); return; }
+      closeModelModal();
+      loadRuntimeConfig();
+    }
+    async function activateModel(m) {
+      await fetch('/api/v1/models', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ id: m.id, tier: m.tier, provider: m.provider, model: m.model, base_url: m.base_url, api_key_env: m.api_key_env, purpose: m.purpose, set_active: true })
+      });
+      loadRuntimeConfig();
+    }
+    async function deleteModel(m) {
+      await fetch('/api/v1/models?id=' + encodeURIComponent(m.id) + '&tier=' + encodeURIComponent(m.tier), { method: 'DELETE' });
+      loadRuntimeConfig();
+    }
+
+    function renderArmsTable(arms) {
+      const tbody = document.getElementById('arms-tbody');
+      tbody.innerHTML = '';
+      if (arms.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" style="color:var(--muted);">No arms registered.</td></tr>';
+        return;
+      }
+      arms.forEach(a => {
+        const tr = document.createElement('tr');
+        const caps = (a.capability_tags || []).join(', ');
+        const stColor = a.status === 'HEALTHY' ? 'var(--green)' : 'var(--muted)';
+        tr.innerHTML = '<td>' + a.arm_id + '</td><td>' + (a.role_name || '-') + '</td><td>' + (a.driver || '-') + '</td><td style="font-family:monospace;">' + caps + '</td><td>' + (a.slm_profile || '-') + '</td><td style="color:' + stColor + '; font-weight:600;">' + (a.status || 'UNKNOWN') + '</td><td></td>';
+        const actCell = tr.lastChild;
+        const bEdit = document.createElement('button');
+        bEdit.className = 'btn-sm';
+        bEdit.textContent = 'Edit';
+        bEdit.onclick = () => openMountModal(a);
+        actCell.appendChild(bEdit);
+
+        const bDel = document.createElement('button');
+        bDel.className = 'btn-sm btn-danger';
+        bDel.textContent = 'Unmount';
+        bDel.onclick = () => unmountArm(a.arm_id);
+        actCell.appendChild(bDel);
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function unmountArm(armId) {
+      const authKey = document.getElementById('cfg-arm-auth-key').value.trim();
+      const res = await fetch('/api/v1/arms/unmount', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', ...(authKey ? {'X-Octpex-Arm-Key': authKey} : {})},
+        body: JSON.stringify({ arm_id: armId, auth_key: authKey })
+      });
+      if (!res.ok) { alert('Unmount failed: ' + (await res.text())); return; }
+      refreshStats();
+      loadRuntimeConfig();
+    }
+
+    async function saveArmAuthKey() {
+      const key = document.getElementById('cfg-arm-auth-key').value.trim();
+      const st = document.getElementById('cfg-arm-auth-status');
+      const res = await fetch('/api/v1/config', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ arm_admission_key: key })
+      });
+      st.style.color = res.ok ? 'var(--green)' : '#f85149';
+      st.textContent = res.ok ? (key ? 'Admission key enabled!' : 'Admission key cleared') : (await res.text());
+    }
+
+    async function saveDiscoveryConfig() {
+      const status = document.getElementById('cfg-save-status');
+      status.style.color = 'var(--muted)';
+      status.textContent = 'Saving...';
+      const paths = document.getElementById('cfg-scan-paths').value.split(',').map(s => s.trim()).filter(Boolean);
+      const interval = parseInt(document.getElementById('cfg-scan-interval').value || '10000', 10);
+      try {
+        const res = await fetch('/api/v1/config', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ arm_discovery: { paths: paths, scan_interval_ms: interval } })
+        });
+        if (!res.ok) {
+          status.style.color = '#f85149';
+          status.textContent = 'Error: ' + (await res.text());
+          return;
+        }
+        status.style.color = 'var(--green)';
+        status.textContent = 'Discovery config saved!';
+        loadRuntimeConfig();
+      } catch (e) {
+        status.style.color = '#f85149';
+        status.textContent = 'Failed: ' + e;
+      }
+    }
+
     // 1. Real-time Server-Sent Events (SSE) Listener
     try {
       const evtSource = new EventSource('/api/v1/events');
@@ -166,43 +1149,37 @@
             const timeStr = new Date(data.timestamp || Date.now()).toLocaleTimeString();
             line.textContent = '[' + timeStr + '] ' + (data.type || 'PULSE') + ' ' + (data.details || '');
             feed.prepend(line);
-            if (feed.childNodes.length > 50) {
-              feed.removeChild(feed.lastChild);
-            }
+            if (feed.childNodes.length > 50) feed.removeChild(feed.lastChild);
           }
         } catch (err) {}
       };
-    } catch (e) {
-      console.log('SSE connection error', e);
-    }
+    } catch (e) {}
 
     // 2. Topology and FinOps Polling
     async function refreshStats() {
       try {
         const topoRes = await fetch('/api/v1/topology');
         const topo = await topoRes.json();
-        document.getElementById('val-arms').innerText = topo.arm_count ?? 0;
+        const armCount = topo.arm_count ?? 0;
+        document.getElementById('val-arms').innerText = armCount;
+        document.getElementById('sidebar-arm-count').innerText = armCount;
 
         const mesh = document.getElementById('arms-mesh');
         if (!topo.active_arms || topo.active_arms.length === 0) {
-          mesh.innerHTML = '<div class="empty-arms">No external arms registered. Run <code>python examples/weather_mcp_arm/server.py 8081</code> in a terminal to register.</div>';
+          mesh.innerHTML = '<div class="empty-arms">No external arms registered.</div>';
         } else {
           mesh.replaceChildren(...topo.active_arms.map(arm => {
             const card = document.createElement('div');
             card.className = 'arm-card';
-            
             const header = document.createElement('div');
             header.className = 'arm-header';
             header.innerHTML = '<span class="arm-name">' + (arm.arm_id || 'Unknown Arm') + '</span><span class="arm-status">' + (arm.telemetry && arm.telemetry.status ? arm.telemetry.status : 'HEALTHY') + '</span>';
-            
             const role = document.createElement('div');
             role.className = 'arm-role';
             role.innerText = arm.role_name || 'Edge Ganglion Worker';
-
             const ep = document.createElement('div');
             ep.className = 'arm-endpoint';
             ep.innerText = 'Endpoint: ' + (arm.endpoint || 'Internal Bus');
-
             const tags = document.createElement('div');
             tags.className = 'tags';
             (arm.capability_tags || []).forEach(t => {
@@ -211,7 +1188,6 @@
               tag.innerText = t;
               tags.appendChild(tag);
             });
-
             if (arm.skills && arm.skills.length > 0) {
               arm.skills.forEach(sk => {
                 const sTag = document.createElement('span');
@@ -222,7 +1198,6 @@
                 tags.appendChild(sTag);
               });
             }
-
             card.appendChild(header);
             card.appendChild(role);
             card.appendChild(ep);
@@ -230,22 +1205,12 @@
             return card;
           }));
         }
-
-        const finRes = await fetch('/api/v1/finops');
-        const fin = await finRes.json();
-        if (typeof fin.total_tasks === "number") {
-          document.getElementById('val-decoupling').innerText = (fin.edge_decoupling_ratio * 100).toFixed(1) + '%';
-          document.getElementById('val-tokens').innerText = (fin.estimated_tokens_saved || 0).toLocaleString();
-          document.getElementById('val-cost').innerText = '$' + (fin.estimated_cost_saved_usd || 0).toFixed(2) + ' USD';
-        }
-      } catch (e) {
-        console.log('Poll error', e);
-      }
+      } catch (e) {}
     }
     refreshStats();
     setInterval(refreshStats, 3000);
 
-    // 3. Interactive Dialogue (Chat) handler
+    // 3. Chat Handler
     function fillAndSend(text) {
       document.getElementById('chat-input').value = text;
       sendChatMessage();
@@ -256,25 +1221,21 @@
       const text = input.value.trim();
       if (!text) return;
 
-      const history = document.getElementById('chat-history');
-      const sendBtn = document.getElementById('chat-send-btn');
+      const session = getActiveSession();
+      if (session.messages.length === 0) {
+        session.title = text.slice(0, 28) + (text.length > 28 ? '...' : '');
+        renderSessions();
+      }
+      session.messages.push({ role: 'user', content: text });
+      saveSessions();
+      appendMessageDOM('user', text);
 
-      // Append user bubble
-      const userMsg = document.createElement('div');
-      userMsg.className = 'msg msg-user';
-      userMsg.textContent = text;
-      history.appendChild(userMsg);
       input.value = '';
+      const sendBtn = document.getElementById('chat-send-btn');
       sendBtn.disabled = true;
       sendBtn.innerText = 'Executing...';
-      history.scrollTop = history.scrollHeight;
 
-      // Append temporary loading assistant bubble
-      const assistantMsg = document.createElement('div');
-      assistantMsg.className = 'msg msg-assistant';
-      assistantMsg.innerHTML = '<span style="color:#8b949e;">Task dispatching over nervous bus and executing on arm...</span>';
-      history.appendChild(assistantMsg);
-      history.scrollTop = history.scrollHeight;
+      const pending = appendMessageDOM('assistant', 'Waiting for edge arm response...', '', 'Routing task to Octo-Brain and estimating workload budget...', false);
 
       try {
         const res = await fetch('/api/v1/chat', {
@@ -284,14 +1245,40 @@
         });
         const data = await res.json();
         const reply = data.reply || (data.step_result ? data.step_result.output_message : JSON.stringify(data));
-        const meta = data.dispatched_capability ? ('Dispatched to: ' + data.dispatched_capability + ' (Envelope: ' + (data.envelope_id || '') + ')') : '';
+        const thinking = data.thinking || '';
+        const hasWarning = !!data.has_warning;
+        const meta = data.dispatched_capability ? ('Dispatched to: ' + data.dispatched_capability + (data.envelope_id ? ' (Envelope: ' + data.envelope_id + ')' : '')) : '';
 
-        assistantMsg.innerHTML = reply.replace(/\n/g, '<br>') + (meta ? '<div class="msg-meta">' + meta + '</div>' : '');
+        session.messages.push({ role: 'assistant', content: reply, meta: meta, thinking: thinking, hasWarning: hasWarning });
+        saveSessions();
+
+        if (pending.thinkDetails) {
+          if (thinking) {
+            pending.thinkDetails.style.display = 'block';
+            pending.thinkBody.textContent = thinking;
+            pending.thinkDetails.querySelector('summary').textContent = hasWarning ? 'Thinking & Diagnostics (Notice)' : 'Thinking / Execution Trace';
+            if (hasWarning) {
+              pending.thinkDetails.classList.add('has-warning');
+              pending.thinkDetails.open = true;
+            }
+          } else {
+            pending.thinkDetails.style.display = 'none';
+          }
+        }
+        pending.body.textContent = reply;
+        if (meta) {
+          const metaEl = document.createElement('div');
+          metaEl.className = 'msg-meta';
+          metaEl.textContent = meta;
+          pending.row.appendChild(metaEl);
+        }
       } catch (err) {
-        assistantMsg.innerHTML = '<span style="color:#f85149;">Request failed: ' + err + '</span>';
+        pending.body.style.color = '#f85149';
+        pending.body.textContent = 'Request failed: ' + err;
       } finally {
         sendBtn.disabled = false;
         sendBtn.innerText = 'Send';
+        const history = document.getElementById('chat-history');
         history.scrollTop = history.scrollHeight;
       }
     }
@@ -302,7 +1289,6 @@
       const out = document.getElementById('output');
       out.style.display = 'block';
       out.innerText = 'Dispatching envelope to ' + cap + '...';
-
       try {
         const res = await fetch('/api/v1/dispatch', {
           method: 'POST',
@@ -319,6 +1305,64 @@
         out.innerText = 'Dispatch failed: ' + err;
       }
     }
+
+    function openMountModal(existing) {
+      document.getElementById('mount-modal').style.display = 'flex';
+      document.getElementById('m-status').innerText = '';
+      if (existing) {
+        document.getElementById('m-arm-id').value = existing.arm_id || '';
+        document.getElementById('m-role-name').value = existing.role_name || '';
+        document.getElementById('m-caps').value = (existing.capability_tags || []).join(', ');
+        document.getElementById('m-slm').value = existing.slm_profile || '';
+      } else {
+        document.getElementById('m-arm-id').value = '';
+        document.getElementById('m-role-name').value = '';
+        document.getElementById('m-caps').value = '';
+        document.getElementById('m-slm').value = '';
+      }
+    }
+    function closeMountModal() {
+      document.getElementById('mount-modal').style.display = 'none';
+    }
+    async function submitMountArm() {
+      const status = document.getElementById('m-status');
+      const armId = document.getElementById('m-arm-id').value.trim();
+      const roleName = document.getElementById('m-role-name').value.trim();
+      const caps = document.getElementById('m-caps').value.split(',').map(s => s.trim()).filter(Boolean);
+      const slm = document.getElementById('m-slm').value.trim();
+      const authKey = document.getElementById('m-auth-key').value.trim();
+      const tools = Array.from(document.querySelectorAll('.m-tool:checked')).map(cb => cb.value);
+      const agentPrompt = document.getElementById('m-agent').value;
+      const skillPrompt = document.getElementById('m-skill').value;
+      const persist = document.getElementById('m-persist').checked;
+      status.innerText = 'Mounting arm...';
+      try {
+        const res = await fetch('/api/v1/arms/mount', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', ...(authKey ? {'X-Octpex-Arm-Key': authKey} : {})},
+          body: JSON.stringify({
+            arm_id: armId, role_name: roleName, capability_tags: caps,
+            slm_model: slm, tools: tools, agent_prompt: agentPrompt,
+            skill_prompt: skillPrompt, persist: persist, auth_key: authKey
+          })
+        });
+        if (!res.ok) {
+          status.style.color = '#f85149';
+          status.innerText = 'Error: ' + (await res.text());
+          return;
+        }
+        status.style.color = 'var(--green)';
+        status.innerText = 'Mounted ' + armId + ' successfully!';
+        refreshStats();
+        loadRuntimeConfig();
+        setTimeout(closeMountModal, 600);
+      } catch (err) {
+        status.style.color = '#f85149';
+        status.innerText = 'Mount failed: ' + err;
+      }
+    }
+
+    loadSessions();
   </script>
 </body>
 </html>

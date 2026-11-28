@@ -1,0 +1,62 @@
+# Octo-Arm Manifest & Local Ganglion Configuration
+arm:
+  id: "arm-doc-distiller"
+  role_name: "Document Intelligence & Action Item Distillation Arm"
+  runtime_adapter: "go-native-fsm"
+  hardware_tier: "TIER_0_CPU_EDGE"
+  endpoint: "local://arm-doc-distiller"
+
+# Capabilities declared by this arm to register with Octo-Brain
+capabilities:
+  - name: "analyze-document"
+    description: "Recursively scans target directory specifications or reads single files/URLs/texts to distill executive takeaways and deliverables."
+    required_parameters: []
+    optional_parameters:
+      - "directory"
+      - "path"
+      - "url"
+      - "text"
+      - "content"
+  - name: "extract-action-items"
+    description: "Extracts actionable deliverables, checklist tasks, and priority assignments from documentation."
+    required_parameters: []
+    optional_parameters:
+      - "directory"
+      - "path"
+      - "url"
+      - "text"
+  - name: "distill-document"
+    description: "Produces full document intelligence digest reports with executive summaries and action items."
+    required_parameters: []
+    optional_parameters:
+      - "directory"
+      - "path"
+      - "url"
+      - "text"
+
+# Local Ganglion SLM Configuration (Sidecar container or local daemon)
+# If unconfigured, automatically resolves to default_slm in the system SLM catalog
+slm_profile:
+  provider: "ollama"
+  model: "qwen3.5:4b"
+  endpoint: "http://localhost:11434"
+  safe_context_limit: 8192
+  temperature: 0.1
+
+escalation_gates:
+  max_reflex_retries: 2
+  min_system1_confidence: 0.70
+
+skills:
+  - id: "doc_distillation_and_actions"
+    name: "Document Distillation & Action Item Extraction"
+    category: "nlp/summarization"
+    parent_category: "nlp"
+    description: "Synthesizes structured executive summaries and extracts actionable checklist items from project documentation."
+    file: "skills/doc_distillation_and_actions/SKILL.md"
+  - id: "document-summary"
+    name: "Document Summary"
+    category: "nlp/summarization"
+    parent_category: "nlp"
+    description: "Generates concise, informative document summaries in Single Document Mode and structured document indexes in Directory Mode."
+    file: "skills/document-summary/SKILL.md"

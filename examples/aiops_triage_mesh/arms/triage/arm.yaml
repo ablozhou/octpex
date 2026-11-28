@@ -1,0 +1,19 @@
+arm:
+  id: "arm-aiops-triage"
+  role_name: "Loki Telemetry Triage Arm"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_0_CPU_EDGE"
+  endpoint: "local://arm-aiops-triage"
+
+capabilities:
+  - name: "aiops_triage"
+    description: "Triages Loki/Prometheus telemetry alerts and extracts structured incident root-cause snapshots."
+    optional_parameters: ["msg", "log"]
+
+skills:
+  - id: "telemetry_triage"
+    name: "Telemetry Alert Triage"
+    category: "aiops/triage"
+    parent_category: "aiops"
+    description: "Classifies production alerts and outputs structured incident JSON."
+    file: "skills/triage/SKILL.md"

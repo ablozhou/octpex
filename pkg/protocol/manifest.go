@@ -196,7 +196,7 @@ type ArmManifest struct {
 	RequiredOutputFields  map[string]string     `json:"required_output_fields,omitempty"`
 	ArmID                 string                `json:"arm_id"`
 	RegionID              string                `json:"region_id,omitempty"` // Multi-cluster region identifier (e.g. "us-east-1", "edge-a")
-	RuntimeAdapter        string                `json:"runtime_adapter"`     // e.g. "go-native-fsm", "adk", "langgraph", "autogen", "ollama"
+	RuntimeAdapter        string                `json:"runtime_adapter"`     // e.g. "go-native-fsm", "adk", "langgraph", "ms-agent-framework", "ollama"
 	RoleName              string                `json:"role_name"`
 	CapabilityTags        []string              `json:"capability_tags"`
 	Skills                []SkillManifest       `json:"skills,omitempty"`

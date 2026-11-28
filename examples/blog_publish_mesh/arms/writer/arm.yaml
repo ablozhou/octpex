@@ -1,0 +1,19 @@
+arm:
+  id: "arm-blog-writer"
+  role_name: "Blog Markdown Writer Arm"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_1_LEGACY_8GB"
+  endpoint: "local://arm-blog-writer"
+
+capabilities:
+  - name: "draft-article"
+    description: "Drafts or revises a complete technical markdown article from an outline and optional critique feedback."
+    optional_parameters: ["msg", "feedback"]
+
+skills:
+  - id: "blog_drafting"
+    name: "Technical Markdown Drafting"
+    category: "content/writing"
+    parent_category: "content"
+    description: "Writes clear, well-structured technical markdown articles."
+    file: "skills/drafting/SKILL.md"

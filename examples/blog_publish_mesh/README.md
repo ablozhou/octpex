@@ -41,13 +41,15 @@ flowchart TD
 4. **Critic Gate Arm**: Enforces objective Gate 2 verification (depth, checklist, keywords). In round 1, vetoes the draft to trigger an iterative revision loop; approves in round 2.
 5. **Publisher Arm**: Injects YAML FrontMatter and outputs the finalized article to a shared directory or volume (`/data/blog/`).
 
-## Running Locally
+## Running Locally (Zero-Code Generic Arms)
+
+All 5 arms are instantiated automatically from `blog_mesh.yaml` and their `arm.yaml` + `SKILL.md` manifests without any Python or Go arm code:
 
 ```bash
-python examples/blog_publish_mesh/main.py --topic "Kubernetes Biomimetic Multi-Agent Fabric on Octpex" --output "./output/blog"
+go run ./cmd/octpex run -config examples/blog_publish_mesh/blog_mesh.yaml
 ```
 
-The resulting article will be written to `output/blog/blog_*.md`.
+Then dispatch tasks to `research-topic`, `plan-outline`, `draft-article`, `review-article`, or `publish-article` via `http://localhost:8080`. Published markdown files are written into `./output/blog` via the `write_file` built-in tool.
 
 ## Running in Kubernetes
 

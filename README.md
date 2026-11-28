@@ -1,4 +1,6 @@
-# Octpex
+<p align="center">
+  <img src="docs/imgs/logo-text.png" alt="Octpex" width="240">
+</p>
 
 <p align="center">
   <strong>Biomimetic Distributed Cognitive Topology & Self-Evolving Edge-Cloud Agent Fabric</strong>
@@ -341,7 +343,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | **LangGraph** | Macro Orchestration / Arm Runtime | Drives cyclic state graphs with native `interrupt()` at Brain level, or encapsulates complex subgraphs within single Arms. |
 | **Google ADK** | Arm Runtime | Seamlessly wraps Go/Python ADK agents as distributed Octo-Arms via `ArmRuntimeAdapterSPI`. |
-| **Microsoft AutoGen / Semantic Kernel** | Arm Runtime | Mounts multi-agent debate groups or enterprise semantic connectors onto the capability bus. |
+| **Microsoft Agent Framework** | Arm Runtime | Mounts multi-agent orchestration workflows or enterprise semantic connectors onto the capability bus. |
 | **CrewAI** | Arm Runtime | Wraps role-playing teams as domain-specific edge workers exchanging intermediate state through the Shared Data Substrate. |
 | **Temporal** | Macro Durability | Provides event-sourced persistence for mission-critical, long-running enterprise workflows. |
 | **Model Context Protocol (MCP)** | Protocol & Tooling | Native first-class support for standard static and dynamically synthesized tools. |
@@ -353,7 +355,7 @@ flowchart TD
 
 ### Pluggable Core SPIs
 * **`GlobalOrchestratorSPI`**: Macro task decomposition, Coordinator fan-out, and HITL suspension.
-* **`ArmRuntimeAdapterSPI`**: Non-invasive adapter wrapping ADK, LangGraph, AutoGen, CrewAI, or native Go/Python FSMs.
+* **`ArmRuntimeAdapterSPI`**: Non-invasive adapter wrapping ADK, LangGraph, Microsoft Agent Framework, CrewAI, or native Go/Python FSMs.
 * **`SLMInferenceSPI`**: Unified local SLM execution (Ollama, llama.cpp, vLLM) with critical token logprob extraction.
 * **`DataSubstrateSPI`**: CAS-versioned pass-by-reference working memory with distributed TTL leases.
 * **`ToolInvocationSPI`**: Standardized invocation layer for static/dynamic MCP tools and security sandboxes.
@@ -395,7 +397,7 @@ octpex version   # Display version and architecture information
    * etcd Basal Nerve Ring registry with 5-second lease heartbeats and automatic fault eviction.
    * Multi-region cross-cluster federation router (`pkg/ring/federation.go`) with inter-cluster hop attenuation.
 3. **Multi-Framework Ecosystem & Python SDK (`octpex-sdk`):**
-   * Native production wrappers for **Google ADK**, **LangGraph**, **Microsoft AutoGen**, and **CrewAI**.
+   * Native production wrappers for **Google ADK**, **LangGraph**, **Microsoft Agent Framework**, and **CrewAI**.
    * `OctoArmDaemon` for running Python Arm workers as standalone services communicating via REST APIs.
    * Runnable 4-tier heterogeneous multi-agent mesh example (`examples/python_heterogeneous_mesh/`).
    * 5-arm collaborative blog research, drafting, multi-round critique & publishing mesh (`examples/blog_publish_mesh/`).

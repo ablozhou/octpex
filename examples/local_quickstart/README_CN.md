@@ -1,4 +1,4 @@
-﻿# 单机极速体验快速入门示例
+# 单机极速体验快速入门示例
 
 [English](README.md)
 
@@ -32,8 +32,10 @@ flowchart TD
     style SUB fill:none,stroke-width:1.5px;
 ```
 
-## 运行示例
+## 运行示例（零代码通用腕足拓扑）
+
+2 个腕足完全由 `quickstart_mesh.yaml` 与各自的 `arm.yaml` + `SKILL.md` 自动实例化，无需任何 Go 或 Python 代码：
 
 ```bash
-go run examples/local_quickstart/main.go
+go run ./cmd/octpex run -config examples/local_quickstart/quickstart_mesh.yaml
 ```

@@ -1,0 +1,19 @@
+arm:
+  id: "arm-aiops-verifier"
+  role_name: "Remediation Gate Verifier Arm"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_0_CPU_EDGE"
+  endpoint: "local://arm-aiops-verifier"
+
+capabilities:
+  - name: "verify_patch"
+    description: "Verifies synthesized remediation patches against safety and regression policies."
+    optional_parameters: ["msg"]
+
+skills:
+  - id: "patch_verify"
+    name: "Remediation Safety Verification"
+    category: "aiops/verification"
+    parent_category: "aiops"
+    description: "Validates proposed config patches before rollout."
+    file: "skills/verify/SKILL.md"

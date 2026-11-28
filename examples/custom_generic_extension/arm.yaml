@@ -1,0 +1,19 @@
+arm:
+  id: "arm-sla-auditor"
+  role_name: "SLA Budget & Latency Auditor Arm (Extended Generic Arm)"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_0_CPU_EDGE"
+  endpoint: "local://arm-sla-auditor"
+
+capabilities:
+  - name: "audit-sla"
+    description: "Audits service latency against deterministic SLA error budgets using a custom Go tool and Gate 2 verifier."
+    optional_parameters: ["msg", "p99_ms", "target_ms"]
+
+skills:
+  - id: "sla_audit"
+    name: "SLA Error Budget Audit"
+    category: "ops/reliability"
+    parent_category: "ops"
+    description: "Computes deterministic SLA headroom via calc_sla_headroom and produces a verified JSON audit report."
+    file: "skills/sla_audit/SKILL.md"

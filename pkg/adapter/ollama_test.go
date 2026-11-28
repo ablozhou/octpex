@@ -73,3 +73,27 @@ func TestOllamaClient_ErrorHandling(t *testing.T) {
 		t.Fatal("expected error, got nil")
 	}
 }
+
+func TestOllamaClient_JsonModeDisablesThinking(t *testing.T) {
+	var capturedThink *bool
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req OllamaGenerateRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		capturedThink = req.Think
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(OllamaGenerateResponse{
+			Model:    req.Model,
+			Response: `{"ok":true}`,
+			Done:     true,
+		})
+	}))
+	defer mockServer.Close()
+
+	client := NewOllamaClient(OllamaClientConfig{BaseURL: mockServer.URL, Model: "qwen3.5:4b"})
+	if _, err := client.Generate(context.Background(), "hi", "sys", true); err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if capturedThink == nil || *capturedThink != false {
+		t.Fatalf("expected think=false in jsonMode for thinking models, got %v", capturedThink)
+	}
+}

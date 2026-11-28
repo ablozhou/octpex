@@ -1,0 +1,19 @@
+arm:
+  id: "arm-telemetry-01"
+  role_name: "Telemetry Distiller Arm"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_0_CPU_EDGE"
+  endpoint: "local://arm-telemetry-01"
+
+capabilities:
+  - name: "telemetry_filter"
+    description: "Filters noisy edge logs and extracts critical anomaly signals."
+    optional_parameters: ["msg", "log"]
+
+skills:
+  - id: "telemetry_filter"
+    name: "Edge Telemetry Filtering"
+    category: "aiops/telemetry"
+    parent_category: "aiops"
+    description: "Distills noisy logs into concise anomaly reports."
+    file: "skills/filter/SKILL.md"

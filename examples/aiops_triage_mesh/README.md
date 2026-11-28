@@ -30,8 +30,10 @@ flowchart TD
     style ARM2 fill:none,stroke-width:1.5px;
 ```
 
-## Running the Example
+## Running the Example (Zero-Code Generic Arms)
+
+All 3 arms are instantiated automatically from `triage_mesh.yaml` and their `arm.yaml` + `SKILL.md` manifests without Go or Python arm code:
 
 ```bash
-go run examples/aiops_triage_mesh/main.go
+go run ./cmd/octpex run -config examples/aiops_triage_mesh/triage_mesh.yaml
 ```

@@ -1,0 +1,28 @@
+arm:
+  id: "arm-aiops-patcher"
+  role_name: "K8s Config Patcher Arm"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_1_LEGACY_8GB"
+  endpoint: "local://arm-aiops-patcher"
+
+capabilities:
+  - name: "config_patcher"
+    description: "Inspects deployment manifests and synthesizes safe configuration patches."
+    optional_parameters: ["msg", "path"]
+
+tools:
+  - name: "read_file"
+    enabled: true
+  - name: "write_file"
+    enabled: true
+
+env:
+  WORKSPACE_ROOT: "."
+
+skills:
+  - id: "config_patch"
+    name: "Kubernetes Config Patching"
+    category: "aiops/remediation"
+    parent_category: "aiops"
+    description: "Synthesizes minimal YAML/config patches for diagnosed incidents."
+    file: "skills/patch/SKILL.md"

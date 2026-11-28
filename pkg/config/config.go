@@ -21,7 +21,23 @@ type Config struct {
 	LLMProviders map[string]LLMProviderConfig `json:"llm_providers,omitempty"`
 	SLMCatalog   SLMCatalogConfig             `json:"slm_catalog,omitempty"`
 	ArmsManager  ArmsManagerConfig            `json:"arms_manager,omitempty"`
+	ArmDiscovery ArmDiscoveryConfig           `json:"arm_discovery,omitempty"`
 	Arms         map[string]ArmWorkloadConfig `json:"arms,omitempty"`
+}
+
+// ArmDiscoveryConfig configures automatic multi-path scanning for user-uploaded arms.
+type ArmDiscoveryConfig struct {
+	Enabled        *bool    `json:"enabled,omitempty"`
+	Paths          []string `json:"paths,omitempty"`            // Directories to scan (default: ["arms"])
+	ScanIntervalMs int64    `json:"scan_interval_ms,omitempty"` // Periodic rescan interval in ms (0 = startup only)
+}
+
+// IsEnabled returns whether arm directory auto-discovery is active (default: true).
+func (d ArmDiscoveryConfig) IsEnabled() bool {
+	if d.Enabled != nil {
+		return *d.Enabled
+	}
+	return true
 }
 
 // ArmsManagerConfig provides top-level orchestration controls for edge arms.
@@ -131,18 +147,45 @@ type SLMCatalogConfig struct {
 	Profiles   map[string]SLMProfileConfig `json:"profiles"`
 }
 
+// MCPServerConfig declares an MCP server subprocess that an arm can spawn to access external tools.
+type MCPServerConfig struct {
+	Name    string            `json:"name"`
+	Command []string          `json:"command"`           // e.g. ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/workspace"]
+	Env     map[string]string `json:"env,omitempty"`     // Extra environment variables injected into the MCP subprocess
+	Args    []string          `json:"args,omitempty"`    // Additional CLI arguments appended after Command
+	Timeout int               `json:"timeout,omitempty"` // Startup timeout in seconds (default: 10)
+}
+
+// ToolBindingConfig declares an in-process built-in tool that an arm can enable or disable.
+type ToolBindingConfig struct {
+	Name    string         `json:"name"`              // Tool identifier, e.g. "read_file", "shell_exec"
+	Enabled *bool          `json:"enabled,omitempty"` // Explicit enable/disable toggle (default: true)
+	Config  map[string]any `json:"config,omitempty"`  // Tool-specific configuration parameters
+}
+
+// IsEnabled returns whether the tool binding is active (defaults to true if omitted).
+func (t ToolBindingConfig) IsEnabled() bool {
+	if t.Enabled != nil {
+		return *t.Enabled
+	}
+	return true
+}
+
 // ArmWorkloadConfig defines an edge Octo-Arm worker deployment in Kubernetes or local daemon.
 type ArmWorkloadConfig struct {
-	Enabled        *bool    `json:"enabled,omitempty"`
-	Driver         string   `json:"driver,omitempty"`
-	InstanceID     string   `json:"instance_id,omitempty"`
-	ManifestPath   string   `json:"manifest_path,omitempty"`
-	Replicas       int      `json:"replicas"`
-	WorkerImage    string   `json:"worker_image"`
-	SLMProfile     string   `json:"slm_profile"` // e.g. "qwen2.5-coder-1.5b", empty for default_slm, or "none"
-	CapabilityTags []string `json:"capability_tags"`
-	HardwareTier   string   `json:"hardware_tier"`
-	Endpoint       string   `json:"endpoint"`
+	Enabled        *bool               `json:"enabled,omitempty"`
+	Driver         string              `json:"driver,omitempty"`
+	InstanceID     string              `json:"instance_id,omitempty"`
+	ManifestPath   string              `json:"manifest_path,omitempty"`
+	Replicas       int                 `json:"replicas"`
+	WorkerImage    string              `json:"worker_image"`
+	SLMProfile     string              `json:"slm_profile"` // e.g. "qwen2.5-coder-1.5b", empty for default_slm, or "none"
+	CapabilityTags []string            `json:"capability_tags"`
+	HardwareTier   string              `json:"hardware_tier"`
+	Endpoint       string              `json:"endpoint"`
+	MCPServers     []MCPServerConfig   `json:"mcp_servers,omitempty"`  // MCP server subprocesses to spawn
+	Tools          []ToolBindingConfig `json:"tools,omitempty"`        // In-process tool bindings
+	Env            map[string]string   `json:"env,omitempty"`          // Runtime environment variables injected into this arm
 }
 
 // IsDistributed returns true if any substrate, bus, or registry component is non-in-memory.
@@ -312,6 +355,10 @@ func DefaultLocalConfig() *Config {
 		ArmsManager: ArmsManagerConfig{
 			Switches: make(map[string]bool),
 		},
+		ArmDiscovery: ArmDiscoveryConfig{
+			Paths:          []string{"arms"},
+			ScanIntervalMs: 10000,
+		},
 	}
 }
 
@@ -351,6 +398,10 @@ func DefaultClusterConfig() *Config {
 		},
 		ArmsManager: ArmsManagerConfig{
 			Switches: make(map[string]bool),
+		},
+		ArmDiscovery: ArmDiscoveryConfig{
+			Paths:          []string{"arms"},
+			ScanIntervalMs: 10000,
 		},
 	}
 }
@@ -411,6 +462,7 @@ func LoadConfig(path string) (*Config, error) {
 		LLMProviders map[string]LLMProviderConfig `json:"llm_providers"`
 		SLMCatalog   *SLMCatalogConfig            `json:"slm_catalog"`
 		ArmsManager  *ArmsManagerConfig           `json:"arms_manager"`
+		ArmDiscovery *ArmDiscoveryConfig          `json:"arm_discovery"`
 		Arms         map[string]ArmWorkloadConfig `json:"arms"`
 	}
 	file.Brain.BrainConfig = cfg.Brain
@@ -479,6 +531,9 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if file.ArmsManager != nil {
 		cfg.ArmsManager = *file.ArmsManager
+	}
+	if file.ArmDiscovery != nil {
+		cfg.ArmDiscovery = *file.ArmDiscovery
 	}
 	if file.Arms != nil {
 		cfg.Arms = file.Arms

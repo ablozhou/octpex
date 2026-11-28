@@ -1,0 +1,41 @@
+# Generic Arm Manifest Example (Zero Go Code)
+arm:
+  id: "arm-code-reviewer"
+  role_name: "Code Review & Workspace Inspector Arm"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_1_LEGACY_8GB"
+  endpoint: "local://arm-code-reviewer"
+
+capabilities:
+  - name: "review-code"
+    description: "Inspects workspace files and reviews code changes using declared skills, built-in tools, and MCP servers."
+    required_parameters: []
+    optional_parameters:
+      - "msg"
+      - "path"
+
+# Built-in safe tools scoped by env.WORKSPACE_ROOT
+tools:
+  - name: "read_file"
+    enabled: true
+  - name: "list_dir"
+    enabled: true
+  - name: "env_info"
+    enabled: true
+
+# Optional external MCP server (Stdio JSON-RPC)
+# mcp_servers:
+#   - name: "git"
+#     command: ["uvx", "mcp-server-git", "--repository", "."]
+
+env:
+  WORKSPACE_ROOT: "."
+  REVIEW_STRICTNESS: "standard"
+
+skills:
+  - id: "code_review"
+    name: "Code Review & Security Inspection"
+    category: "engineering/code-review"
+    parent_category: "engineering"
+    description: "Reviews code snippets or workspace files for correctness, edge cases, and security."
+    file: "skills/code_review/SKILL.md"

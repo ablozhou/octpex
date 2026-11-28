@@ -1,0 +1,85 @@
+# Zero-Code Declarative Multi-Arm Topology: Blog Publishing Mesh
+# Launch directly via: octpex run -config examples/blog_publish_mesh/blog_mesh.yaml
+profile: "local"
+
+brain:
+  orchestrator:
+    max_parallel_tasks: 5
+    escalation_timeout_ms: 15000
+  frontier:
+    provider: "ollama"
+    base_url: "http://localhost:11434"
+    model: "qwen3.5:4b"
+    temperature: 0.2
+
+ring:
+  registry_type: "in_memory"
+  heartbeat_ttl_ms: 5000
+  sweep_interval_ms: 2000
+
+substrate:
+  type: "in_memory"
+  default_ttl_ms: 3600000
+
+bus:
+  type: "in_memory"
+  buffer_size: 512
+
+sandbox:
+  provider: "abloex"
+  memory_limit_mb: 256
+  timeout_ms: 5000
+  network_isolated: true
+
+slm_catalog:
+  default_slm: "qwen3.5-4b"
+  profiles:
+    qwen3.5-4b:
+      engine: "ollama"
+      model: "qwen3.5:4b"
+      port: 11434
+
+arms_manager:
+  - arm-blog-researcher: true
+  - arm-blog-planner: true
+  - arm-blog-writer: true
+  - arm-blog-critic: true
+  - arm-blog-publisher: true
+
+arms:
+  arm-blog-researcher:
+    driver: "generic"
+    manifest_path: "examples/blog_publish_mesh/arms/researcher/arm.yaml"
+    replicas: 1
+    slm_profile: "qwen3.5-4b"
+    hardware_tier: "TIER_1_LEGACY_8GB"
+
+  arm-blog-planner:
+    driver: "generic"
+    manifest_path: "examples/blog_publish_mesh/arms/planner/arm.yaml"
+    replicas: 1
+    slm_profile: "qwen3.5-4b"
+    hardware_tier: "TIER_1_LEGACY_8GB"
+
+  arm-blog-writer:
+    driver: "generic"
+    manifest_path: "examples/blog_publish_mesh/arms/writer/arm.yaml"
+    replicas: 1
+    slm_profile: "qwen3.5-4b"
+    hardware_tier: "TIER_1_LEGACY_8GB"
+
+  arm-blog-critic:
+    driver: "generic"
+    manifest_path: "examples/blog_publish_mesh/arms/critic/arm.yaml"
+    replicas: 1
+    slm_profile: "qwen3.5-4b"
+    hardware_tier: "TIER_1_LEGACY_8GB"
+
+  arm-blog-publisher:
+    driver: "generic"
+    manifest_path: "examples/blog_publish_mesh/arms/publisher/arm.yaml"
+    replicas: 1
+    slm_profile: "qwen3.5-4b"
+    hardware_tier: "TIER_0_CPU_EDGE"
+    env:
+      WORKSPACE_ROOT: "./output/blog"

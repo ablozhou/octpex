@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="imgs/logo.png" alt="Octpex Logo" width="88">
+</p>
+
 # 产品需求文档 (PRD)：Octpex
 
 **项目名称：** Octpex  
@@ -290,3 +294,26 @@ Octpex 在分布式节点拓扑层面原生支持四大经典编排范式：
 | Sucker-Ring（协同环） | 瞬态共享内存、CAS 内容寻址产物存储、集群事件总线 | 集群协同网络 | Redis 7.x、NATS JetStream、etcd v3 |
 | 生产编排支持 | 多 Agent 真实集群自动化调度、就绪探针、服务发现 | Kubernetes All-in-One 与 Compose | `deploy/k8s/all-in-one.yaml`、Docker |
 | 扩展与沙箱隔离 | 可插拔工具执行 SPI、容器化运行时隔离、MCP 动态接入 | 工作负载沙箱环境 | `ToolInvocationSPI`、Docker CLI、MCP JSON-RPC |
+
+
+---
+
+## 7. 通用腕足架构与动态注入需求
+
+为贯彻“**中枢大脑只负责创建、分配与部署，边缘腕足负责具体执行**”的架构原则，系统需满足以下通用腕足与注入需求：
+
+1. **通用腕足模板（`pkg/system_arms/generic`）**：
+   - 系统内置腕足与通用腕足引擎放在 `pkg/system_arms/` 目录下。
+   - 绝大多数业务能力应直接通过声明式配置实例化（`arm.yaml` + 可选根目录 `AGENT.md` / `AGENTS.md` + 树形 `skills/*/SKILL.md` + `tools` + `mcp_servers` + `env`），无需编写专用 Go/Python 腕足代码。
+   - 仅少数高频纯确定性算法、私有二进制协议或定制 Gate 2 校验规则，通过 `ExtraTools` 与 `Verifier` 扩展点注入少量 Go 代码。
+2. **多路径定期腕足发现（`arm_discovery.paths`）**：
+   - 用户上传/自定义的腕足目录位于源码树外（默认 `arms/` 作为用户腕足目录，并支持在 `arm_discovery.paths` 中配置多个扫描路径）。
+   - 系统在启动时及按 `arm_discovery.scan_interval_ms` 周期定期扫描全部配置路径，自动热挂载用户新上传的腕足，无需重启服务。
+3. **前台 Web UI 动态热注入（`POST /api/v1/arms/mount`、`DELETE /api/v1/arms/{id}`）**：
+   - 支持直接从 Web 控制台填写腕足 ID、能力标签、内置工具与 `AGENT.md` / `SKILL.md` 指令，实时实例化并挂载到神经总线与基底神经环（可选持久化到 `arms/<id>/`）。
+   - 安全门禁必须强制校验 `arm_id` 合法性、内置工具白名单（`read_file`、`write_file`、`list_dir`、`env_info`）、`WORKSPACE_ROOT` 沙箱边界，且默认禁止从 Web UI 注入任意 `mcp_servers` 命令行。
+4. **Web UI 设置中心（单页内嵌子菜单架构）**：
+   - **页面形式**：通过左下角 `Settings & Config` 入口在右侧工作区展开，内部采用**菜单标签页**（`模型管理`、`腕足管理`、`扫描与系统`），不另开独立的双栏窗口。
+   - **统一模型管理（增删改查）**：添加/编辑模型时需明确选择角色层级（**中心大脑模型 LLM** 或 **边缘小模型 SLM**），填写 `别名 ID`、`Provider/Engine`、`模型名称`、`Base URL`、`API Key`（前端脱敏，GET 接口永不回显明文），并支持列表展示、编辑、删除及设为当前激活模型。
+   - **腕足管理（增删改查）与准入密钥校验**：提供完整的腕足列表与增删改查（挂载、编辑能力/SLM/工具/Skill、启停、卸载删除），并支持配置**腕足准入密钥（`arm_admission_key`）**；启用后，外部注册（`/api/v1/register`）与动态挂载（`/api/v1/arms/mount`）必须校验 `X-Octpex-Arm-Key` 或 `auth_key`，防止未授权腕足接入。
+   - **只读与可编辑混合展示**：内核拓扑（`profile`、`ring`、`substrate`、`bus`）以只读方式展示，`arm_discovery.paths`、`scan_interval_ms` 与 `arm_admission_key` 支持在线修改与热生效。

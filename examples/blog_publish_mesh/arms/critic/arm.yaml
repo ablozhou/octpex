@@ -1,0 +1,19 @@
+arm:
+  id: "arm-blog-critic"
+  role_name: "Blog Quality Critic Arm"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_1_LEGACY_8GB"
+  endpoint: "local://arm-blog-critic"
+
+capabilities:
+  - name: "review-article"
+    description: "Evaluates draft articles against technical depth, structure, and keyword requirements."
+    optional_parameters: ["msg"]
+
+skills:
+  - id: "blog_critique"
+    name: "Article Quality Gate Critique"
+    category: "content/review"
+    parent_category: "content"
+    description: "Scores article drafts and returns actionable revision feedback."
+    file: "skills/critique/SKILL.md"

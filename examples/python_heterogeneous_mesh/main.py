@@ -2,7 +2,7 @@
 Octpex Heterogeneous Multi-Agent Mesh Example (Python SDK)
 Demonstrates seamless biomimetic lateral coordination across:
 - Arm 1: Google ADK (Level 2 Wrapped Single Agent: Incident Triage)
-- Arm 2: Microsoft AutoGen (Level 3 Multi-Agent Crew: Coder-Critic Debate)
+- Arm 2: Microsoft Agent Framework (Level 3 Multi-Agent Orchestration: Coder-Critic Debate)
 - Arm 3: LangGraph (Level 2 Stateful Workflow: Unit Test & Gate 2 Verifier)
 All exchanging zero-copy pointers over the Shared Data Substrate (sub://).
 """
@@ -24,14 +24,14 @@ from octpex import (
 )
 from octpex.adapters import (
     GoogleADKArmAdapter,
-    AutoGenArmAdapter,
+    MSAgentFrameworkArmAdapter,
     LangGraphArmAdapter,
 )
 
 
 def run_heterogeneous_mesh():
     print("=" * 80)
-    print("      OCTPEX HETEROGENEOUS AGENT MESH: ADK + AUTOGEN + LANGGRAPH")
+    print("   OCTPEX HETEROGENEOUS AGENT MESH: ADK + MS AGENT FRAMEWORK + LANGGRAPH")
     print("=" * 80)
 
     # 1. Initialize Shared Data Substrate
@@ -65,18 +65,18 @@ def run_heterogeneous_mesh():
     adk_arm = GoogleADKArmAdapter(adk_config, adk_triage_runner, substrate=substrate)
 
     # --------------------------------------------------------------------------
-    # Arm 2: Microsoft AutoGen (Coder-Critic Debate Team)
+    # Arm 2: Microsoft Agent Framework (Coder-Critic Orchestration Team)
     # --------------------------------------------------------------------------
-    def autogen_debate_runner(ctx: dict) -> dict:
-        # Simulates AutoGen Coder and Critic agents reaching consensus
+    def ms_agent_runner(ctx: dict) -> dict:
+        # Simulates Microsoft Agent Framework Coder and Critic agents reaching consensus
         return {
             "consensus": "Patch generated and approved by Critic agent",
             "diff": "--- gateway/checkout.go\n+++ gateway/checkout.go\n+ defer tx.Rollback()\n+ conn.SetConnMaxIdleTime(5 * time.Minute)",
             "file": "gateway/checkout.go",
         }
 
-    autogen_config = ArmConfig(arm_id="arm-autogen-coder", capability="patch_synthesis")
-    autogen_arm = AutoGenArmAdapter(autogen_config, autogen_debate_runner, max_debate_rounds=3, substrate=substrate)
+    msaf_config = ArmConfig(arm_id="arm-msaf-coder", capability="patch_synthesis")
+    msaf_arm = MSAgentFrameworkArmAdapter(msaf_config, ms_agent_runner, max_rounds=3, substrate=substrate)
 
     # --------------------------------------------------------------------------
     # Arm 3: LangGraph (Stateful Verification & Regression Test Node)
@@ -130,15 +130,15 @@ def run_heterogeneous_mesh():
     print(f"  -> Stored diagnosis at sub://{session_id}/diagnosis.json (Version: 1)")
 
     # Lateral Hop: Arm 1 -> Arm 2
-    print("\n[Step 2: Lateral Handoff -> Arm 2 (Microsoft AutoGen)]")
+    print("\n[Step 2: Lateral Handoff -> Arm 2 (Microsoft Agent Framework)]")
     env2 = env1.create_lateral_handoff(
         new_envelope_id="env-step-2",
         source_arm="arm-adk-triage",
         target_capability="patch_synthesis",
         new_refs=[SubstrateRef(uri=f"sub://{session_id}/diagnosis.json", version=1)],
     )
-    res2 = autogen_arm.execute_envelope(env2)
-    print(f"  -> Arm 2 (AutoGen Debate Consensus): {res2.output_message}")
+    res2 = msaf_arm.execute_envelope(env2)
+    print(f"  -> Arm 2 (MS Agent Framework Consensus): {res2.output_message}")
 
     # Write Arm 2 patch to Substrate
     substrate.put_artifact(f"sub://{session_id}/patch.diff", 0, res2.output_message.encode("utf-8"))
@@ -148,7 +148,7 @@ def run_heterogeneous_mesh():
     print("\n[Step 3: Lateral Handoff -> Arm 3 (LangGraph + Gate 2)]")
     env3 = env2.create_lateral_handoff(
         new_envelope_id="env-step-3",
-        source_arm="arm-autogen-coder",
+        source_arm="arm-msaf-coder",
         target_capability="unit_regression_test",
         new_refs=[SubstrateRef(uri=f"sub://{session_id}/patch.diff", version=1)],
     )

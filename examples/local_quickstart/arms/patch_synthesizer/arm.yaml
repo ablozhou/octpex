@@ -1,0 +1,26 @@
+arm:
+  id: "arm-patch-02"
+  role_name: "Patch Synthesizer Arm"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_1_LEGACY_8GB"
+  endpoint: "local://arm-patch-02"
+
+capabilities:
+  - name: "patch_synthesizer"
+    description: "Synthesizes targeted code/config fixes from distilled incident diagnostics."
+    optional_parameters: ["msg", "path"]
+
+tools:
+  - name: "read_file"
+    enabled: true
+
+env:
+  WORKSPACE_ROOT: "."
+
+skills:
+  - id: "patch_synth"
+    name: "Edge Patch Synthesis"
+    category: "engineering/patching"
+    parent_category: "engineering"
+    description: "Generates minimal, safe remediation diffs."
+    file: "skills/synthesize/SKILL.md"

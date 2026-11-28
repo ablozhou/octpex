@@ -57,7 +57,7 @@ arms_manager:
 arms:
   arm-doc-distiller:
     driver: "doc_distiller"
-    manifest_path: "pkg/arms/doc_distiller/arm.yaml"
+    manifest_path: "pkg/system_arms/doc_distiller/arm.yaml"
     replicas: 1
     slm_profile: "qwen3.5-4b"
     hardware_tier: "TIER_0_CPU_EDGE"

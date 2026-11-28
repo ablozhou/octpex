@@ -24,20 +24,22 @@ type OllamaGenerateRequest struct {
 	Prompt  string                 `json:"prompt"`
 	System  string                 `json:"system,omitempty"`
 	Stream  bool                   `json:"stream"`
+	Think   *bool                  `json:"think,omitempty"`  // Disable thinking chain on reasoning models (e.g. qwen3/3.5) for fast JSON reflex
 	Format  string                 `json:"format,omitempty"` // "json" or empty
 	Options map[string]interface{} `json:"options,omitempty"`
 }
 
 // OllamaGenerateResponse represents the JSON response returned by /api/generate.
 type OllamaGenerateResponse struct {
-	Model              string    `json:"model"`
-	CreatedAt          time.Time `json:"created_at"`
-	Response           string    `json:"response"`
-	Done               bool      `json:"done"`
-	TotalDuration      int64     `json:"total_duration"`
-	PromptEvalCount    int       `json:"prompt_eval_count"`
-	EvalCount          int       `json:"eval_count"`
-	Context            []int     `json:"context,omitempty"`
+	Model           string    `json:"model"`
+	CreatedAt       time.Time `json:"created_at"`
+	Response        string    `json:"response"`
+	Thinking        string    `json:"thinking,omitempty"`
+	Done            bool      `json:"done"`
+	TotalDuration   int64     `json:"total_duration"`
+	PromptEvalCount int       `json:"prompt_eval_count"`
+	EvalCount       int       `json:"eval_count"`
+	Context         []int     `json:"context,omitempty"`
 }
 
 // OllamaClient provides structured execution for local edge SLMs running on Ollama.
@@ -52,7 +54,7 @@ func NewOllamaClient(cfg OllamaClientConfig) *OllamaClient {
 		cfg.BaseURL = "http://localhost:11434"
 	}
 	if cfg.Timeout == 0 {
-		cfg.Timeout = 30 * time.Second
+		cfg.Timeout = 120 * time.Second
 	}
 	client := cfg.HTTPClient
 	if client == nil {
@@ -77,6 +79,8 @@ func (c *OllamaClient) Generate(ctx context.Context, prompt, systemPrompt string
 	}
 	if jsonMode {
 		reqBody.Format = "json"
+		thinkFalse := false
+		reqBody.Think = &thinkFalse
 	}
 
 	payload, err := json.Marshal(reqBody)

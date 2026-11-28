@@ -1,4 +1,4 @@
-﻿# AIOps 智能运维分级接力协同示例
+# AIOps 智能运维分级接力协同示例
 
 [English](README.md)
 
@@ -30,8 +30,10 @@ flowchart TD
     style ARM2 fill:none,stroke-width:1.5px;
 ```
 
-## 运行示例
+## 运行示例（零代码通用腕足拓扑）
+
+3 个腕足完全由 `triage_mesh.yaml` 与各自的 `arm.yaml` + `SKILL.md` 自动实例化，无需任何 Go 或 Python 代码：
 
 ```bash
-go run examples/aiops_triage_mesh/main.go
+go run ./cmd/octpex run -config examples/aiops_triage_mesh/triage_mesh.yaml
 ```

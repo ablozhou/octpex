@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"octpex/pkg/brain"
 	"octpex/pkg/bus"
+	"octpex/pkg/config"
 	"octpex/pkg/protocol"
 	"octpex/pkg/ring"
 	"octpex/pkg/substrate"
@@ -312,5 +314,327 @@ func TestChatCommandParsing(t *testing.T) {
 	replyStr, _ := brainRes["reply"].(string)
 	if !strings.Contains(replyStr, "Octo-Brain") || !strings.Contains(replyStr, "arm-doc-distiller") {
 		t.Errorf("expected reply to contain Octo-Brain and active arms guidance: %s", replyStr)
+	}
+}
+
+func TestWebMountGenericArm_SecurityAndDispatch(t *testing.T) {
+	sub := substrate.NewInMemorySubstrate()
+	costs := telemetry.NewFinOpsCollector(telemetry.DefaultPricingRates())
+	b := bus.NewLocalNervousBus(8)
+	defer b.Close()
+	reg := ring.NewCapabilityRegistry(time.Minute)
+
+	armsDir := t.TempDir()
+	srv := NewHTTPServer(ServerConfig{WorkspaceArmsDir: armsDir}, b, reg, sub, costs)
+
+	// 1. Reject path traversal arm_id
+	wBadID := httptest.NewRecorder()
+	srv.ServeHTTP(wBadID, httptest.NewRequest(http.MethodPost, "/api/v1/arms/mount", strings.NewReader(`{"arm_id":"../escape","capability_tags":["x"]}`)))
+	if wBadID.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid arm_id, got %d", wBadID.Code)
+	}
+
+	// 2. Reject mcp_servers when AllowWebMCP is false
+	wMCP := httptest.NewRecorder()
+	srv.ServeHTTP(wMCP, httptest.NewRequest(http.MethodPost, "/api/v1/arms/mount", strings.NewReader(`{"arm_id":"arm-mcp-bad","capability_tags":["x"],"mcp_servers":[{"name":"sh","command":["sh"]}]}`)))
+	if wMCP.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for mcp_servers via Web UI, got %d", wMCP.Code)
+	}
+
+	// 3. Reject unknown tool not in allowlist
+	wTool := httptest.NewRecorder()
+	srv.ServeHTTP(wTool, httptest.NewRequest(http.MethodPost, "/api/v1/arms/mount", strings.NewReader(`{"arm_id":"arm-tool-bad","capability_tags":["x"],"tools":["shell_exec"]}`)))
+	if wTool.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for disallowed tool, got %d", wTool.Code)
+	}
+
+	// 4. Valid mount with persistence & live dispatch
+	payload := `{
+		"arm_id": "arm-web-demo",
+		"role_name": "Web Mounted Reviewer",
+		"capability_tags": ["web-review"],
+		"tools": ["read_file"],
+		"agent_prompt": "# Web Agent Persona",
+		"skill_name": "Web Review",
+		"skill_prompt": "Review carefully.",
+		"persist": true
+	}`
+	wMount := httptest.NewRecorder()
+	srv.ServeHTTP(wMount, httptest.NewRequest(http.MethodPost, "/api/v1/arms/mount", strings.NewReader(payload)))
+	if wMount.Code != http.StatusOK {
+		t.Fatalf("expected 200 on mount, got %d: %s", wMount.Code, wMount.Body.String())
+	}
+
+	// Verify persisted files
+	if _, err := os.Stat(filepath.Join(armsDir, "arm-web-demo", "arm.yaml")); err != nil {
+		t.Errorf("expected persisted arm.yaml: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(armsDir, "arm-web-demo", "AGENT.md")); err != nil {
+		t.Errorf("expected persisted AGENT.md: %v", err)
+	}
+
+	// Dispatch task to newly mounted arm
+	wDisp := httptest.NewRecorder()
+	srv.ServeHTTP(wDisp, httptest.NewRequest(http.MethodPost, "/api/v1/dispatch", strings.NewReader(`{"target_capability":"web-review","parameters":{"msg":"hello web arm"}}`)))
+	if wDisp.Code != http.StatusOK {
+		t.Fatalf("dispatch to mounted arm failed: %d %s", wDisp.Code, wDisp.Body.String())
+	}
+	var stepRes protocol.StepResult
+	if err := json.Unmarshal(wDisp.Body.Bytes(), &stepRes); err != nil {
+		t.Fatal(err)
+	}
+	if stepRes.Status != "SUCCESS" || !strings.Contains(stepRes.OutputMessage, "arm-web-demo") {
+		t.Fatalf("unexpected dispatch result: %+v", stepRes)
+	}
+
+	// Unmount cleanly stops heartbeat goroutine
+	wUnmount := httptest.NewRecorder()
+	srv.ServeHTTP(wUnmount, httptest.NewRequest(http.MethodPost, "/api/v1/arms/unmount", strings.NewReader(`{"arm_id":"arm-web-demo"}`)))
+	if wUnmount.Code != http.StatusOK {
+		t.Fatalf("unmount failed: %d", wUnmount.Code)
+	}
+}
+
+func TestChat_FrontierSemanticRoutingAndEmbeddedPath(t *testing.T) {
+	// 1. Test embedded path extraction without spaces (e.g. "分析一下中文文档docs/PRD_CN.md")
+	tmpDir := t.TempDir()
+	docDir := filepath.Join(tmpDir, "docs")
+	_ = os.MkdirAll(docDir, 0755)
+	_ = os.WriteFile(filepath.Join(docDir, "PRD_CN.md"), []byte("# PRD"), 0644)
+	origWD, _ := os.Getwd()
+	_ = os.Chdir(tmpDir)
+	defer func() { _ = os.Chdir(origWD) }()
+
+	_, params := parseChatCommand("分析一下中文文档docs/PRD_CN.md", nil)
+	if !strings.HasSuffix(filepath.ToSlash(fmt.Sprint(params["path"])), "docs/PRD_CN.md") {
+		t.Fatalf("expected embedded path ending in docs/PRD_CN.md, got %v", params)
+	}
+
+	// 2. Test Frontier semantic routing when natural language is in Chinese
+	frontierSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"role": "assistant", "content": `{"target_capability":"analyze-document","parameters":{"path":"docs/PRD_CN.md"}}`}},
+			},
+		})
+	}))
+	defer frontierSrv.Close()
+
+	sub := substrate.NewInMemorySubstrate()
+	costs := telemetry.NewFinOpsCollector(telemetry.DefaultPricingRates())
+	b := bus.NewLocalNervousBus(8)
+	defer b.Close()
+	reg := ring.NewCapabilityRegistry(time.Minute)
+
+	_ = reg.RegisterArm(&protocol.ArmManifest{
+		ArmID:          "arm-doc",
+		RuntimeAdapter: "go-native-fsm",
+		RoleName:       "Doc Distiller",
+		CapabilityTags: []string{"analyze-document"},
+		Endpoint:       "local://arm-doc",
+		Telemetry:      protocol.ArmTelemetry{Status: "HEALTHY", LastHeartbeatUnix: time.Now().Unix()},
+	})
+	b.Subscribe("analyze-document", func(ctx context.Context, env *protocol.NervousEnvelope) (*protocol.StepResult, error) {
+		return &protocol.StepResult{
+			Status:        "SUCCESS",
+			OutputMessage: "Routed path=" + fmt.Sprint(env.Parameters["path"]),
+		}, nil
+	})
+
+	srv := NewHTTPServer(ServerConfig{}, b, reg, sub, costs)
+	srv.SetFrontierClient(brain.NewFrontierClient(brain.FrontierClientConfig{
+		BaseURL: frontierSrv.URL,
+		Model:   "qwen3.5:4b",
+	}))
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/chat", strings.NewReader(`{"message":"分析一下中文文档docs/PRD_CN.md"}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("chat failed: %d %s", w.Code, w.Body.String())
+	}
+	var resp map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["dispatched_capability"] != "analyze-document" {
+		t.Fatalf("expected analyze-document, got %v", resp)
+	}
+	if !strings.Contains(filepath.ToSlash(fmt.Sprint(resp["reply"])), "docs/PRD_CN.md") {
+		t.Fatalf("expected routed path in reply, got %v", resp["reply"])
+	}
+}
+
+func TestRuntimeConfigAPI(t *testing.T) {
+	sub := substrate.NewInMemorySubstrate()
+	costs := telemetry.NewFinOpsCollector(telemetry.DefaultPricingRates())
+	b := bus.NewLocalNervousBus(4)
+	defer b.Close()
+	reg := ring.NewCapabilityRegistry(time.Minute)
+
+	srv := NewHTTPServer(ServerConfig{}, b, reg, sub, costs)
+	srv.SetRuntimeConfig(&config.Config{
+		Profile: "local",
+		ArmDiscovery: config.ArmDiscoveryConfig{
+			Paths:          []string{"arms"},
+			ScanIntervalMs: 10000,
+		},
+	})
+
+	// GET /api/v1/config
+	wGet := httptest.NewRecorder()
+	srv.ServeHTTP(wGet, httptest.NewRequest(http.MethodGet, "/api/v1/config", nil))
+	if wGet.Code != http.StatusOK || !strings.Contains(wGet.Body.String(), `"paths":["arms"]`) {
+		t.Fatalf("unexpected GET config response: %d %s", wGet.Code, wGet.Body.String())
+	}
+
+	// POST /api/v1/config
+	body := `{"frontier":{"provider":"ollama","base_url":"http://localhost:11434","model":"qwen3.5:4b","api_key":"secret-test"},"arm_discovery":{"paths":["arms","custom_arms"],"scan_interval_ms":5000}}`
+	wPost := httptest.NewRecorder()
+	srv.ServeHTTP(wPost, httptest.NewRequest(http.MethodPost, "/api/v1/config", strings.NewReader(body)))
+	if wPost.Code != http.StatusOK {
+		t.Fatalf("POST config failed: %d %s", wPost.Code, wPost.Body.String())
+	}
+
+	wGet2 := httptest.NewRecorder()
+	srv.ServeHTTP(wGet2, httptest.NewRequest(http.MethodGet, "/api/v1/config", nil))
+	if !strings.Contains(wGet2.Body.String(), `"custom_arms"`) || strings.Contains(wGet2.Body.String(), "secret-test") {
+		t.Fatalf("expected updated paths and redacted api_key, got: %s", wGet2.Body.String())
+	}
+}
+
+func TestEstimateTaskBudgetAndThinkingExtraction(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 6; i++ {
+		_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("doc%d.md", i)), []byte(strings.Repeat("word ", 500)), 0644)
+	}
+	budget, desc := estimateTaskBudget("analyze-document", map[string]any{"dir": dir})
+	if budget <= 120*time.Second || !strings.Contains(desc, "6 files") {
+		t.Fatalf("expected scaled budget >120s for 6 files, got %v (%s)", budget, desc)
+	}
+
+	stepRes := &protocol.StepResult{
+		Status:        "SUCCESS",
+		OutputMessage: "• [Notice: Local SLM Degraded] timeout\n• Actual takeaway 1",
+		Metadata:      map[string]any{"worker_id": "arm-doc", "engine": "deterministic"},
+	}
+	thinking, reply, hasWarn := extractThinkingAndReply(stepRes, "analyze-document", desc, 2*time.Second)
+	if !hasWarn || !strings.Contains(thinking, "Local SLM Degraded") {
+		t.Fatalf("expected warning in thinking trace, got hasWarn=%v thinking=%q", hasWarn, thinking)
+	}
+	if strings.Contains(reply, "Local SLM Degraded") || !strings.Contains(reply, "Actual takeaway 1") {
+		t.Fatalf("expected clean formal reply without notice clutter, got %q", reply)
+	}
+}
+
+func TestModelsCRUDAndArmAdmissionKey(t *testing.T) {
+	sub := substrate.NewInMemorySubstrate()
+	costs := telemetry.NewFinOpsCollector(telemetry.DefaultPricingRates())
+	b := bus.NewLocalNervousBus(8)
+	defer b.Close()
+	reg := ring.NewCapabilityRegistry(time.Minute)
+
+	srv := NewHTTPServer(ServerConfig{ArmAdmissionKey: "octpex-secret-key"}, b, reg, sub, costs)
+	srv.SetRuntimeConfig(&config.Config{Profile: "local"})
+
+	// 1. Add Brain LLM + Edge SLM via /api/v1/models
+	wBrain := httptest.NewRecorder()
+	srv.ServeHTTP(wBrain, httptest.NewRequest(http.MethodPost, "/api/v1/models", strings.NewReader(`{
+		"id":"gpt-4o","tier":"brain","provider":"openai","model":"gpt-4o","base_url":"https://api.openai.com/v1","api_key":"sk-test","set_active":true
+	}`)))
+	if wBrain.Code != http.StatusOK {
+		t.Fatalf("add brain model failed: %d %s", wBrain.Code, wBrain.Body.String())
+	}
+
+	wSLM := httptest.NewRecorder()
+	srv.ServeHTTP(wSLM, httptest.NewRequest(http.MethodPost, "/api/v1/models", strings.NewReader(`{
+		"id":"qwen3.5-4b","tier":"slm","provider":"ollama","model":"qwen3.5:4b","base_url":"http://localhost:11434","set_active":true
+	}`)))
+	if wSLM.Code != http.StatusOK {
+		t.Fatalf("add slm model failed: %d %s", wSLM.Code, wSLM.Body.String())
+	}
+
+	wList := httptest.NewRecorder()
+	srv.ServeHTTP(wList, httptest.NewRequest(http.MethodGet, "/api/v1/models", nil))
+	if !strings.Contains(wList.Body.String(), `"gpt-4o"`) || !strings.Contains(wList.Body.String(), `"qwen3.5-4b"`) || strings.Contains(wList.Body.String(), "sk-test") {
+		t.Fatalf("unexpected models list (or leaked key): %s", wList.Body.String())
+	}
+
+	// 2. Delete SLM model
+	wDel := httptest.NewRecorder()
+	srv.ServeHTTP(wDel, httptest.NewRequest(http.MethodDelete, "/api/v1/models?id=qwen3.5-4b&tier=slm", nil))
+	if wDel.Code != http.StatusOK {
+		t.Fatalf("delete model failed: %d", wDel.Code)
+	}
+
+	// 3. Arm Admission Key enforcement: reject mount/register without valid key
+	wNoKey := httptest.NewRecorder()
+	srv.ServeHTTP(wNoKey, httptest.NewRequest(http.MethodPost, "/api/v1/arms/mount", strings.NewReader(`{"arm_id":"arm-unauth","capability_tags":["x"]}`)))
+	if wNoKey.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without admission key, got %d", wNoKey.Code)
+	}
+
+	wRegNoKey := httptest.NewRecorder()
+	srv.ServeHTTP(wRegNoKey, httptest.NewRequest(http.MethodPost, "/api/v1/register", strings.NewReader(`{"arm_id":"arm-ext","capability_tags":["x"],"endpoint":"http://127.0.0.1:9999"}`)))
+	if wRegNoKey.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on /register without admission key, got %d", wRegNoKey.Code)
+	}
+
+	// 4. Valid admission key allows mount, list via GET /api/v1/arms, and unmount
+	reqValid := httptest.NewRequest(http.MethodPost, "/api/v1/arms/mount", strings.NewReader(`{"arm_id":"arm-auth-ok","capability_tags":["cap-ok"]}`))
+	reqValid.Header.Set("X-Octpex-Arm-Key", "octpex-secret-key")
+	wValid := httptest.NewRecorder()
+	srv.ServeHTTP(wValid, reqValid)
+	if wValid.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid admission key, got %d %s", wValid.Code, wValid.Body.String())
+	}
+
+	wArms := httptest.NewRecorder()
+	srv.ServeHTTP(wArms, httptest.NewRequest(http.MethodGet, "/api/v1/arms", nil))
+	if !strings.Contains(wArms.Body.String(), `"arm-auth-ok"`) {
+		t.Fatalf("expected arm-auth-ok in GET /api/v1/arms, got %s", wArms.Body.String())
+	}
+}
+
+func TestModelConnectivityTestAndDiscover(t *testing.T) {
+	mockProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/tags" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"models": []map[string]string{{"name": "qwen3.5:4b"}, {"name": "qwen2.5:1.5b"}},
+			})
+			return
+		}
+		if r.URL.Path == "/v1/chat/completions" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"role": "assistant", "content": "OK"}},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer mockProvider.Close()
+
+	sub := substrate.NewInMemorySubstrate()
+	costs := telemetry.NewFinOpsCollector(telemetry.DefaultPricingRates())
+	b := bus.NewLocalNervousBus(4)
+	defer b.Close()
+	reg := ring.NewCapabilityRegistry(time.Minute)
+
+	srv := NewHTTPServer(ServerConfig{}, b, reg, sub, costs)
+	srv.SetRuntimeConfig(&config.Config{Profile: "local"})
+
+	// 1. Discover models from Ollama-compatible /api/tags
+	wDisc := httptest.NewRecorder()
+	srv.ServeHTTP(wDisc, httptest.NewRequest(http.MethodPost, "/api/v1/models/discover", strings.NewReader(fmt.Sprintf(`{"provider":"ollama","base_url":%q}`, mockProvider.URL))))
+	if wDisc.Code != http.StatusOK || !strings.Contains(wDisc.Body.String(), "qwen3.5:4b") {
+		t.Fatalf("discover models failed: %d %s", wDisc.Code, wDisc.Body.String())
+	}
+
+	// 2. Test connectivity via "Hi" probe
+	wTest := httptest.NewRecorder()
+	srv.ServeHTTP(wTest, httptest.NewRequest(http.MethodPost, "/api/v1/models/test", strings.NewReader(fmt.Sprintf(`{"provider":"ollama","base_url":%q,"model":"qwen3.5:4b"}`, mockProvider.URL))))
+	if wTest.Code != http.StatusOK || !strings.Contains(wTest.Body.String(), `"status":"OK"`) {
+		t.Fatalf("test model failed: %d %s", wTest.Code, wTest.Body.String())
 	}
 }

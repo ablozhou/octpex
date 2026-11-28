@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="imgs/logo.png" alt="Octpex Logo" width="88">
+</p>
+
 # Product Requirements Document (PRD): Octpex
 
 **Project Name:** Octpex  
@@ -286,3 +290,26 @@ Octpex natively supports four canonical collaboration patterns across distribute
 | Sucker-Ring (Coordination) | Ephemeral state, CAS artifact storage, pub/sub messaging | Cluster state mesh | Redis 7.x, NATS JetStream, etcd v3 |
 | Production Orchestration | Multi-agent cluster deployment, health checks, discovery | Kubernetes All-in-One & Helm/Compose | `deploy/k8s/all-in-one.yaml`, Docker |
 | Extensibility & Sandboxing | Pluggable tool execution, container isolation, MCP dynamic tools | Worker isolation runtime | `ToolInvocationSPI`, Docker CLI, MCP JSON-RPC |
+
+
+---
+
+## 7. Generic Arm Architecture & Dynamic Injection Requirements
+
+To ensure Octo-Brain remains focused strictly on scheduling, allocation, and deployment while edge arms perform domain execution:
+
+1. **Generic Arm Template (`pkg/system_arms/generic`)**:
+   - System-level built-in arm implementations and the generic arm template reside in `pkg/system_arms/`.
+   - Most domain capabilities must be instantiated purely from declarative configuration (`arm.yaml`, optional root `AGENT.md` / `AGENTS.md`, modular `skills/*/SKILL.md`, `tools`, `mcp_servers`, and `env`) without writing custom Go/Python arm code.
+   - Only specialized deterministic algorithms, proprietary binary protocols, or custom Gate 2 verifiers require Go extensions via `ExtraTools` and `Verifier`.
+2. **Multi-Path Periodic Arm Discovery (`arm_discovery.paths`)**:
+   - User-defined/uploaded arms reside outside the Go source tree (defaulting to `arms/` as user_arms, alongside any additional configured paths in `arm_discovery.paths`).
+   - The runtime scans all configured paths on startup and periodically (`arm_discovery.scan_interval_ms`) to hot-mount newly uploaded arms without restarting.
+3. **Web UI Dynamic Hot-Injection (`POST /api/v1/arms/mount`, `DELETE /api/v1/arms/{id}`)**:
+   - Operators can instantiate, mount, and optionally persist a new Generic Arm directly from the Web Dashboard without restarting the daemon.
+   - Security boundaries must enforce strict `arm_id` validation, built-in tool allowlists (`read_file`, `write_file`, `list_dir`, `env_info`), workspace-scoped `WORKSPACE_ROOT`, and disable arbitrary shell `mcp_servers` injection from unauthenticated Web UI requests by default.
+4. **Web UI Settings Center (Single-Page Sub-Menu Architecture)**:
+   - **Layout**: Integrated into the main dashboard via a left-bottom `Settings & Config` entry with tabbed sub-menus (`Models`, `Arms`, `Discovery & System`) rather than opening separate multi-column windows.
+   - **Unified Model Registry (CRUD)**: Users can add, edit, delete, and activate models by selecting tier (`Central Brain LLM` vs. `Edge Ganglion SLM`), configuring `id`, `provider/engine`, `model`, `base_url`, and `api_key` (masked, never returned in plaintext).
+   - **Arm Lifecycle CRUD & Admission Key**: Provides a full table of arms (Create/Mount, Edit capabilities/SLM/tools/skills, Enable/Disable, Unmount/Delete) and enforces an optional/configurable `arm_admission_key` (`X-Octpex-Arm-Key` / `auth_key`) to prevent unauthorized arm registration.
+   - **System & Discovery**: Displays read-only kernel topology settings (`profile`, `ring`, `substrate`, `bus`) alongside editable `arm_discovery.paths` and `scan_interval_ms`.

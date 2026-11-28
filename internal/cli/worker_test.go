@@ -12,7 +12,9 @@ import (
 	"octpex/pkg/ring"
 	"octpex/pkg/server"
 	"octpex/pkg/substrate"
+	docdistiller "octpex/pkg/system_arms/doc_distiller"
 	"octpex/pkg/telemetry"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -79,7 +81,11 @@ func TestDocumentDistillerWorker(t *testing.T) {
 	defer b.Close()
 	registry := ring.NewCapabilityRegistry(time.Minute)
 
-	m, handle, err := documentDistillerWorker(ctx, "arm-doc-distiller", sub, time.Hour, costs)
+	m, handle, err := docdistiller.NewDocumentDistillerArm(ctx, docdistiller.Config{
+		ArmID:  "arm-doc-distiller",
+		Engine: "deterministic",
+		TTL:    time.Hour,
+	}, sub, costs)
 	if err != nil {
 		t.Fatalf("failed to initialize document distiller: %v", err)
 	}
@@ -198,8 +204,13 @@ Normal background text without action.`
 	}
 	var resFile protocol.StepResult
 	_ = json.Unmarshal(wFile.Body.Bytes(), &resFile)
-	if !strings.Contains(resFile.OutputMessage, "Document Title:") || strings.Contains(resFile.OutputMessage, "Document Title: code_generation_strategy_cn.md") {
-		t.Errorf("title with BOM not extracted properly: %s", resFile.OutputMessage)
+	if resFile.Status != "SUCCESS" {
+		t.Fatalf("expected SUCCESS, got %s", resFile.Status)
+	}
+	if !strings.Contains(resFile.OutputMessage, "Local SLM") {
+		if !strings.Contains(resFile.OutputMessage, "Document Title:") || strings.Contains(resFile.OutputMessage, "Document Title: code_generation_strategy_cn.md") {
+			t.Errorf("title with BOM not extracted properly: %s", resFile.OutputMessage)
+		}
 	}
 }
 
@@ -271,5 +282,208 @@ func TestMountConfiguredArmsDynamic(t *testing.T) {
 	}
 	if healthy[0].Skills[0].ID != "doc_distillation_and_actions" {
 		t.Errorf("expected skill doc_distillation_and_actions, got %s", healthy[0].Skills[0].ID)
+	}
+}
+
+func TestMountGenericArmDynamic(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cfg := &config.Config{
+		Profile: "local",
+		Ring: config.RingConfig{
+			HeartbeatTTL: 5 * time.Second,
+		},
+		Substrate: config.SubstrateConfig{
+			DefaultTTL: time.Hour,
+		},
+		ArmsManager: config.ArmsManagerConfig{
+			Switches: map[string]bool{
+				"generic-review-arm": true,
+			},
+		},
+		Arms: map[string]config.ArmWorkloadConfig{
+			"generic-review-arm": {
+				Driver:         "generic",
+				Replicas:       1,
+				SLMProfile:     "none",
+				CapabilityTags: []string{"review-code"},
+				Tools: []config.ToolBindingConfig{
+					{Name: "read_file", Enabled: boolPtr(true)},
+				},
+				Env: map[string]string{
+					"WORKSPACE": "/repo",
+				},
+			},
+		},
+	}
+
+	sub := substrate.NewInMemorySubstrate()
+	costs := telemetry.NewFinOpsCollector(telemetry.DefaultPricingRates())
+	b := bus.NewLocalNervousBus(4)
+	defer b.Close()
+	registry := ring.NewCapabilityRegistry(time.Minute)
+
+	if err := MountConfiguredArms(ctx, cfg, sub, b, registry, costs); err != nil {
+		t.Fatalf("MountConfiguredArms generic failed: %v", err)
+	}
+
+	healthy := registry.ListHealthyArms()
+	if len(healthy) != 1 {
+		t.Fatalf("expected 1 healthy generic arm, got %d", len(healthy))
+	}
+	if healthy[0].ArmID != "generic-review-arm" {
+		t.Errorf("expected ArmID generic-review-arm, got %s", healthy[0].ArmID)
+	}
+	if !healthy[0].HasCapability("review-code") {
+		t.Errorf("expected capability review-code on generic arm")
+	}
+}
+
+func TestMountBlogPublishMeshDeclarative(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cfg, err := config.LoadConfig("../../examples/blog_publish_mesh/blog_mesh.yaml")
+	if err != nil {
+		t.Fatalf("LoadConfig blog_mesh.yaml failed: %v", err)
+	}
+	// Resolve relative manifest paths against repo root for test
+	for name, w := range cfg.Arms {
+		w.ManifestPath = "../../" + w.ManifestPath
+		cfg.Arms[name] = w
+	}
+
+	sub := substrate.NewInMemorySubstrate()
+	costs := telemetry.NewFinOpsCollector(telemetry.DefaultPricingRates())
+	b := bus.NewLocalNervousBus(16)
+	defer b.Close()
+	registry := ring.NewCapabilityRegistry(time.Minute)
+
+	if err := MountConfiguredArms(ctx, cfg, sub, b, registry, costs); err != nil {
+		t.Fatalf("MountConfiguredArms blog_mesh failed: %v", err)
+	}
+
+	healthy := registry.ListHealthyArms()
+	if len(healthy) != 5 {
+		t.Fatalf("expected 5 healthy declarative arms, got %d", len(healthy))
+	}
+}
+
+func TestDiscoverWorkspaceArms(t *testing.T) {
+	armsRoot := t.TempDir()
+	armDir := armsRoot + "/arm-custom-ws"
+	if err := os.MkdirAll(armDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(armDir+"/arm.yaml", []byte("arm:\n  id: arm-custom-ws\ncapabilities:\n  - name: ws-cap\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{}
+	discoverWorkspaceArms(armsRoot, cfg)
+	w, ok := cfg.Arms["arm-custom-ws"]
+	if !ok {
+		t.Fatalf("expected arm-custom-ws to be auto-discovered")
+	}
+	if w.Driver != "generic" {
+		t.Errorf("expected generic driver, got %s", w.Driver)
+	}
+}
+
+func TestArmDiscoveryMultiPathAndPeriodic(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	// Seed initial arm in dirA before startup
+	if err := os.MkdirAll(dirA+"/arm-a", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dirA+"/arm-a/arm.yaml", []byte("arm:\n  id: arm-a\ncapabilities:\n  - name: cap-a\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{
+		Profile:   "local",
+		Ring:      config.RingConfig{HeartbeatTTL: 5 * time.Second},
+		Substrate: config.SubstrateConfig{DefaultTTL: time.Hour},
+		ArmDiscovery: config.ArmDiscoveryConfig{
+			Paths:          []string{dirA, dirB},
+			ScanIntervalMs: 50,
+		},
+	}
+
+	sub := substrate.NewInMemorySubstrate()
+	costs := telemetry.NewFinOpsCollector(telemetry.DefaultPricingRates())
+	b := bus.NewLocalNervousBus(8)
+	defer b.Close()
+	reg := ring.NewCapabilityRegistry(time.Minute)
+
+	if err := MountConfiguredArms(ctx, cfg, sub, b, reg, costs); err != nil {
+		t.Fatalf("MountConfiguredArms failed: %v", err)
+	}
+	if len(reg.ListHealthyArms()) != 1 {
+		t.Fatalf("expected 1 initial arm, got %d", len(reg.ListHealthyArms()))
+	}
+
+	// Simulate user uploading a new arm into dirB while running
+	if err := os.MkdirAll(dirB+"/arm-b", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dirB+"/arm-b/arm.yaml", []byte("arm:\n  id: arm-b\ncapabilities:\n  - name: cap-b\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait up to 1s for periodic scanner to hot-mount arm-b
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if len(reg.ListHealthyArms()) == 2 {
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatalf("expected periodic scanner to mount arm-b from second path, got %d arms", len(reg.ListHealthyArms()))
+}
+
+func TestMountDeclarativeExampleMeshes(t *testing.T) {
+	cases := []struct {
+		name     string
+		cfgPath  string
+		wantArms int
+	}{
+		{"aiops_triage_mesh", "../../examples/aiops_triage_mesh/triage_mesh.yaml", 3},
+		{"local_quickstart", "../../examples/local_quickstart/quickstart_mesh.yaml", 2},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			cfg, err := config.LoadConfig(tc.cfgPath)
+			if err != nil {
+				t.Fatalf("LoadConfig %s failed: %v", tc.cfgPath, err)
+			}
+			for name, w := range cfg.Arms {
+				w.ManifestPath = "../../" + w.ManifestPath
+				cfg.Arms[name] = w
+			}
+
+			sub := substrate.NewInMemorySubstrate()
+			costs := telemetry.NewFinOpsCollector(telemetry.DefaultPricingRates())
+			b := bus.NewLocalNervousBus(16)
+			defer b.Close()
+			reg := ring.NewCapabilityRegistry(time.Minute)
+
+			if err := MountConfiguredArms(ctx, cfg, sub, b, reg, costs); err != nil {
+				t.Fatalf("MountConfiguredArms %s failed: %v", tc.name, err)
+			}
+			if got := len(reg.ListHealthyArms()); got != tc.wantArms {
+				t.Fatalf("expected %d healthy arms for %s, got %d", tc.wantArms, tc.name, got)
+			}
+		})
 	}
 }

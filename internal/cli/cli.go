@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"strings"
 	"octpex/pkg/adapter"
 	"octpex/pkg/brain"
 	"octpex/pkg/bus"
@@ -198,6 +199,7 @@ func runDaemon(connect ClusterDialer) error {
 			DefaultFallbackCapability: cfg.Brain.DefaultFallbackCapability,
 		}
 		httpSrv = server.NewHTTPServer(srvCfg, transport, topology, sub, collector)
+		httpSrv.SetRuntimeConfig(cfg)
 
 		// Inject frontier LLM client into Central Brain if configured
 		if cfg.Brain.FrontierBaseURL != "" && cfg.Brain.FrontierModel != "" {
@@ -205,11 +207,17 @@ func runDaemon(connect ClusterDialer) error {
 			if cfg.Brain.FrontierAPIKeyEnv != "" {
 				apiKey = os.Getenv(cfg.Brain.FrontierAPIKeyEnv)
 			}
+			baseURL := strings.TrimRight(cfg.Brain.FrontierBaseURL, "/")
+			isOllama := strings.EqualFold(cfg.Brain.FrontierProvider, "ollama")
+			if isOllama && !strings.HasSuffix(baseURL, "/v1") {
+				baseURL += "/v1"
+			}
 			frontierClient := brain.NewFrontierClient(brain.FrontierClientConfig{
-				BaseURL: cfg.Brain.FrontierBaseURL,
-				Model:   cfg.Brain.FrontierModel,
-				APIKey:  apiKey,
-				Timeout: 15 * time.Second,
+				BaseURL:         baseURL,
+				Model:           cfg.Brain.FrontierModel,
+				APIKey:          apiKey,
+				Timeout:         45 * time.Second,
+				DisableThinking: isOllama,
 			})
 			httpSrv.SetFrontierClient(frontierClient)
 		}

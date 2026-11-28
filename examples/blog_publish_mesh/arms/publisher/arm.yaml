@@ -1,0 +1,28 @@
+arm:
+  id: "arm-blog-publisher"
+  role_name: "Blog Markdown Publisher Arm"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_0_CPU_EDGE"
+  endpoint: "local://arm-blog-publisher"
+
+capabilities:
+  - name: "publish-article"
+    description: "Injects YAML FrontMatter and writes finalized markdown articles to WORKSPACE_ROOT."
+    optional_parameters: ["msg", "path"]
+
+tools:
+  - name: "read_file"
+    enabled: true
+  - name: "write_file"
+    enabled: true
+
+env:
+  WORKSPACE_ROOT: "./output/blog"
+
+skills:
+  - id: "blog_publish"
+    name: "FrontMatter Injection & Publishing"
+    category: "content/publishing"
+    parent_category: "content"
+    description: "Adds YAML FrontMatter and persists the published markdown file using write_file."
+    file: "skills/publish/SKILL.md"

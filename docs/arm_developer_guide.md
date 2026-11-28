@@ -2,7 +2,7 @@
 
 In the Octpex distributed cognitive multi-agent architecture, edge arms (Octo-Arms) are the primary execution units responsible for sensory perception, action execution, and localized SLM (Small Language Model) reflex loops.
 
-To maintain unified governance across heterogeneous languages (Go, Python, TypeScript, Rust), Octpex enforces standardized arm contracts. This guide leverages in-tree production examples (such as `pkg/arms/doc_distiller` and `examples/weather_mcp_arm`) to document arm architecture, capability contracts, and **Claude-compliant Skill specifications**.
+To maintain unified governance across heterogeneous languages (Go, Python, TypeScript, Rust), Octpex enforces standardized arm contracts. System-level arm templates live in `pkg/system_arms/` (such as `pkg/system_arms/doc_distiller` and `pkg/system_arms/generic`), while user-uploaded arms live in configurable workspace paths (`arms/` by default). This guide leverages in-tree production examples (such as `pkg/system_arms/doc_distiller` and `examples/weather_mcp_arm`) to document arm architecture, capability contracts, and **Claude-compliant Skill specifications**.
 
 ---
 
@@ -57,7 +57,7 @@ Octpex skills strictly adhere to the **Anthropic Claude Tool Use & Skill Specifi
 ### 2.2 Directory Layout
 Each arm maintains a `skills/` directory housing skill subdirectories and `SKILL.md` documents:
 ```text
-pkg/arms/doc_distiller/
+pkg/system_arms/doc_distiller/
 ├── arm.yaml                                     # Arm manifest & capability declarations
 ├── distiller.go                                 # Native execution logic
 └── skills/
@@ -102,7 +102,7 @@ Deterministic JSON Schema enforcing structured outputs evaluated by Gate 2 verif
 
 ## 3. Production Arm Manifest Example (`arm.yaml`)
 
-Reference production manifest from [pkg/arms/doc_distiller/arm.yaml](file:///c:/Users/abloz/Documents/code/octpex/pkg/arms/doc_distiller/arm.yaml):
+Reference production manifest from [pkg/system_arms/doc_distiller/arm.yaml](file:///c:/Users/abloz/Documents/code/octpex/pkg/system_arms/doc_distiller/arm.yaml):
 
 ```yaml
 # Octo-Arm Manifest & Local Ganglion Configuration
@@ -235,3 +235,55 @@ In production or local profiles, new arms are activated authoritatively via `arm
    ```
 2. **Define execution specs in `arms:`** (`driver`, `manifest_path`, `replicas`, `slm_profile`), with no redundant `enabled` switches;
 3. Run `octpex run`, and the daemon mounts active arms and registers capabilities with the central Brain.
+
+---
+
+## 6. Generic Arm Mode (Zero Go Code)
+
+Octpex supports **Generic Arms** driven completely by configuration (`arm.yaml` + `SKILL.md` + `mcp_servers` + `tools` + `env`), eliminating the need to write custom Go driver code for new capabilities:
+
+1. **Create an `arm.yaml` and `skills/<skill_id>/SKILL.md`**:
+   ```yaml
+   arm:
+     id: "arm-code-reviewer"
+     role_name: "Code Review Arm"
+     runtime_adapter: "slm-ganglion"
+   capabilities:
+     - name: "review-code"
+       description: "Reviews code diffs for bugs and security issues."
+   mcp_servers:
+     - name: "git"
+       command: ["uvx", "mcp-server-git", "--repository", "/workspace"]
+   tools:
+     - name: "read_file"
+       enabled: true
+   env:
+     WORKSPACE_ROOT: "/workspace"
+   skills:
+     - id: "code_review"
+       file: "skills/code_review/SKILL.md"
+   ```
+2. **Mount in `configs/local.yaml` (or `cluster.yaml`) using `driver: "generic"`**:
+   ```yaml
+   arms:
+     arm-code-reviewer:
+       driver: "generic"
+       manifest_path: "pkg/arms/code_reviewer/arm.yaml"
+       replicas: 1
+       slm_profile: "qwen2.5-coder-1.5b"
+   ```
+`NewGenericArm` (`pkg/system_arms/generic/generic.go`) automatically loads optional root `AGENT.md` / `AGENTS.md` / `CLAUDE.md` persona instructions and `skills/*/SKILL.md` prompts, merges workload `mcp_servers`/`tools`/`env` overrides, registers enabled built-in tools (`read_file`, `write_file`, `list_dir`, `env_info` scoped by `WORKSPACE_ROOT`) and Stdio MCP server tools into `DynamicMCPBox`, publishes the `ToolSchema` to the Basal Nerve Ring, and runs a bounded ReAct tool-calling loop via the configured edge SLM (or deterministic fallback when `slm_profile: "none"`).
+
+User-defined zero-code arms can be injected in two ways without modifying Go source code:
+- **Multi-Path Periodic Discovery (`arm_discovery.paths`)**: place `arm.yaml`, optional `AGENT.md`, and `skills/*/SKILL.md` under `arms/<arm-id>/` (or any path listed in `arm_discovery.paths`). `MountConfiguredArms` scans all configured paths on startup and periodically every `arm_discovery.scan_interval_ms` to hot-mount newly uploaded arms.
+- **Web UI Hot-Injection (`POST /api/v1/arms/mount`, `DELETE` / `POST /api/v1/arms/unmount`)**: click `+ Mount Generic Arm` in the dashboard (`http://localhost:8080`) to instantiate, register, and optionally persist a generic arm at runtime (enforces tool allowlists and blocks arbitrary `mcp_servers` commands unless `AllowWebMCP` is enabled).
+
+See the runnable zero-Go-code demo in [examples/generic_arm_demo/](file:///c:/Users/abloz/Documents/code/octpex/examples/generic_arm_demo/main.go) and the pure declarative 5-arm topology in [examples/blog_publish_mesh/blog_mesh.yaml](file:///c:/Users/abloz/Documents/code/octpex/examples/blog_publish_mesh/blog_mesh.yaml).
+
+### 6.1 Extending Generic Arm with Custom Go Logic (`ExtraTools` & `Verifier`)
+
+When YAML configuration alone is insufficient (for example, proprietary binary protocols, exact deterministic calculations, or custom Gate 2 validation), extend `NewGenericArm` instead of rewriting an arm from scratch:
+- `ExtraTools`: inject custom `tool.ToolSchema` + `tool.ToolHandlerFunc` bindings into `DynamicMCPBox`;
+- `Verifier`: inject a custom `gates.VerifierFunc` to trigger Gate 2 SLM self-repair or Brain escalation on validation failure.
+
+See [examples/custom_generic_extension/main.go](file:///c:/Users/abloz/Documents/code/octpex/examples/custom_generic_extension/main.go) for a complete runnable extension example.

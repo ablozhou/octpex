@@ -214,6 +214,14 @@ arms_manager:
   - arm-log-processor: false
   - arm-weather: true
 
+# Automatic multi-path directory scanner for user-uploaded generic arms
+arm_discovery:
+  enabled: true
+  paths:
+    - "arms"
+    - "examples/blog_publish_mesh/arms"
+  scan_interval_ms: 10000
+
 # ------------------------------------------------------------------------------
 # 10. Declared Octo-Arm Workloads (Config-Driven Mounting & Topology)
 # ------------------------------------------------------------------------------
@@ -222,7 +230,7 @@ arms:
   # Document Intelligence & Action Item Extraction Arm
   arm-doc-distiller:
     driver: "doc_distiller"
-    manifest_path: "pkg/arms/doc_distiller/arm.yaml"
+    manifest_path: "pkg/system_arms/doc_distiller/arm.yaml"
     replicas: 1
     worker_image: "octpex/arm-doc-distiller:latest"
     slm_profile: "qwen2.5-1.5b" # References profile in slm_catalog, or "none" for purely deterministic
@@ -255,3 +263,25 @@ arms:
       - "get_current_temperature"
     hardware_tier: "TIER_0_CPU_EDGE"
     endpoint: "http://127.0.0.1:8081"
+
+  # Generic Zero-Go-Code Arm (Configured purely via arm.yaml + SKILL.md + MCP + Tools + Env)
+  arm-code-reviewer:
+    driver: "generic"
+    manifest_path: "arms/code_reviewer/arm.yaml"
+    replicas: 1
+    slm_profile: "qwen2.5-coder-1.5b"
+    capability_tags:
+      - "review-code"
+    hardware_tier: "TIER_1_LEGACY_8GB"
+    endpoint: "local://arm-code-reviewer"
+    mcp_servers:
+      - name: "git"
+        command: ["uvx", "mcp-server-git", "--repository", "/workspace"]
+    tools:
+      - name: "read_file"
+        enabled: true
+      - name: "shell_exec"
+        enabled: false
+    env:
+      WORKSPACE_ROOT: "/workspace"
+      MAX_FILE_SIZE_KB: "512"

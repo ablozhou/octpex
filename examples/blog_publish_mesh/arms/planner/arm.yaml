@@ -1,0 +1,19 @@
+arm:
+  id: "arm-blog-planner"
+  role_name: "Blog Outline Planner Arm"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_1_LEGACY_8GB"
+  endpoint: "local://arm-blog-planner"
+
+capabilities:
+  - name: "plan-outline"
+    description: "Generates a structured multi-chapter blog outline from research notes."
+    optional_parameters: ["msg", "topic"]
+
+skills:
+  - id: "blog_outline"
+    name: "Structured Outline Planning"
+    category: "content/planning"
+    parent_category: "content"
+    description: "Organizes research findings into a coherent 5-section article outline."
+    file: "skills/outline/SKILL.md"

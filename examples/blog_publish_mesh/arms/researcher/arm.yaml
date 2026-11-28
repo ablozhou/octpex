@@ -1,0 +1,19 @@
+arm:
+  id: "arm-blog-researcher"
+  role_name: "Blog Research Arm"
+  runtime_adapter: "slm-ganglion"
+  hardware_tier: "TIER_1_LEGACY_8GB"
+  endpoint: "local://arm-blog-researcher"
+
+capabilities:
+  - name: "research-topic"
+    description: "Gathers technical background points, keywords, and architectural facts for a blog topic."
+    optional_parameters: ["msg", "topic"]
+
+skills:
+  - id: "blog_research"
+    name: "Technical Topic Research"
+    category: "content/research"
+    parent_category: "content"
+    description: "Extracts structured key points and technical facts for a given topic."
+    file: "skills/research/SKILL.md"

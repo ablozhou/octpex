@@ -45,17 +45,15 @@ flowchart TD
 
 ---
 
-## 1. 本地直接运行
+## 1. 本地直接运行（零代码通用腕足拓扑）
 
-在本地运行 Python 协同脚本：
+5 个边缘腕足完全由 [blog_mesh.yaml](blog_mesh.yaml) 与各自目录下的 `arm.yaml` + `SKILL.md` 自动实例化，无需任何 Python 或 Go 腕足实现代码：
 
 ```bash
-python examples/blog_publish_mesh/main.py \
-  --topic "Kubernetes Biomimetic Multi-Agent Fabric on Octpex" \
-  --output "./output/blog"
+go run ./cmd/octpex run -config examples/blog_publish_mesh/blog_mesh.yaml
 ```
 
-生成的博客文章将直接保存在本地目录 `output/blog/blog_*.md` 中。
+启动后即可通过 `http://localhost:8080` 向 `research-topic`、`plan-outline`、`draft-article`、`review-article`、`publish-article` 派发任务；`arm-blog-publisher` 会通过内置的 `write_file` 工具将最终文章写入 `./output/blog`。
 
 ---
 

@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"octpex/pkg/system_arms/generic"
 	"octpex/pkg/brain"
 	"octpex/pkg/bus"
+	"octpex/pkg/config"
 	"octpex/pkg/protocol"
 	"os"
 	"path/filepath"
@@ -29,6 +31,9 @@ type ServerConfig struct {
 	TLS                       *tls.Config `json:"-"`
 	Port                      int         `json:"port"` // Default: 8080
 	DefaultFallbackCapability string      `json:"default_fallback_capability,omitempty"`
+	AllowWebMCP               bool        `json:"allow_web_mcp,omitempty"`      // Explicitly allow mcp_servers via /api/v1/arms/mount
+	WorkspaceArmsDir          string      `json:"workspace_arms_dir,omitempty"` // Directory to persist Web-mounted arms (default: "arms")
+	ArmAdmissionKey           string      `json:"-"`                            // Optional admission token required to register/mount/unmount arms
 }
 
 // SystemEvent represents a real-time event broadcast over SSE.
@@ -50,15 +55,18 @@ type Topology interface {
 // HTTPServer provides a REST API and embedded biomimetic web dashboard.
 type HTTPServer struct {
 	config      ServerConfig
+	runtimeCfg  *config.Config
 	bus         Publisher
 	registry    Topology
 	substrate   substrate.DataSubstrateSPI
 	finops      *telemetry.FinOpsCollector
 	frontier    *brain.FrontierClient
 	httpSrv     *http.Server
-	subscribers map[chan SystemEvent]bool
-	eventsMu    sync.RWMutex
-	mu          sync.RWMutex
+	subscribers  map[chan SystemEvent]bool
+	mountedArms  map[string]context.CancelFunc
+	modelAPIKeys map[string]string
+	eventsMu     sync.RWMutex
+	mu           sync.RWMutex
 }
 
 // NewHTTPServer creates an initialized HTTP server.
@@ -72,17 +80,23 @@ func NewHTTPServer(
 	if cfg.Port <= 0 {
 		cfg.Port = 8080
 	}
+	if cfg.WorkspaceArmsDir == "" {
+		cfg.WorkspaceArmsDir = "arms"
+	}
 	s := &HTTPServer{
 		config:      cfg,
 		bus:         bus,
 		registry:    registry,
 		substrate:   sub,
 		finops:      finops,
-		subscribers: make(map[chan SystemEvent]bool),
+		subscribers:  make(map[chan SystemEvent]bool),
+		mountedArms:  make(map[string]context.CancelFunc),
+		modelAPIKeys: make(map[string]string),
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/favicon.ico", s.handleFavicon)
 	mux.HandleFunc("/api/v1/topology", s.handleTopology)
 	mux.HandleFunc("/api/v1/finops", s.handleFinOps)
 	mux.HandleFunc("/api/v1/dispatch", s.handleDispatch)
@@ -91,6 +105,13 @@ func NewHTTPServer(
 	mux.HandleFunc("/api/v1/heartbeat", s.handleHeartbeat)
 	mux.HandleFunc("/api/v1/chat", s.handleChat)
 	mux.HandleFunc("/api/v1/skills/tree", s.handleSkillTree)
+	mux.HandleFunc("/api/v1/arms/mount", s.handleMountGenericArm)
+	mux.HandleFunc("/api/v1/arms/unmount", s.handleUnmountGenericArm)
+	mux.HandleFunc("/api/v1/arms", s.handleArmsCRUD)
+	mux.HandleFunc("/api/v1/models/test", s.handleTestModel)
+	mux.HandleFunc("/api/v1/models/discover", s.handleDiscoverModels)
+	mux.HandleFunc("/api/v1/models", s.handleModels)
+	mux.HandleFunc("/api/v1/config", s.handleConfig)
 
 	s.httpSrv = &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Port),
@@ -274,8 +295,10 @@ func (s *HTTPServer) handleDispatch(w http.ResponseWriter, r *http.Request) {
 
 	normalizeEnvelopePaths(env.Parameters)
 
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	budget, estimateDesc := estimateTaskBudget(env.TargetCapability, env.Parameters)
+	ctx, cancel := context.WithTimeout(r.Context(), budget)
 	defer cancel()
+	_ = estimateDesc
 
 	result, err := s.bus.Publish(ctx, &env)
 	s.BroadcastEvent(SystemEvent{
@@ -299,6 +322,10 @@ func (s *HTTPServer) handleDispatch(w http.ResponseWriter, r *http.Request) {
 func (s *HTTPServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.checkArmAuth(r, "") {
+		http.Error(w, "unauthorized: invalid or missing X-Octpex-Arm-Key", http.StatusUnauthorized)
 		return
 	}
 	var manifest protocol.ArmManifest
@@ -446,6 +473,14 @@ func (s *HTTPServer) handleChat(w http.ResponseWriter, r *http.Request) {
 
 	targetCap, params := parseChatCommand(userText, s.registry, s.config.DefaultFallbackCapability)
 
+	// If fast L0 matcher didn't find a capability, ask Octo-Brain Frontier LLM to semantically route to an active arm.
+	if targetCap == "" {
+		if routedCap, routedParams := s.routeViaFrontier(r.Context(), userText, params); routedCap != "" {
+			targetCap = routedCap
+			params = routedParams
+		}
+	}
+
 	// If no specific edge arm capability was matched, Central Brain handles directly
 	if targetCap == "" {
 		replyText := s.brainDirectReply(r.Context(), userText)
@@ -469,26 +504,41 @@ func (s *HTTPServer) handleChat(w http.ResponseWriter, r *http.Request) {
 	env.TargetCapability = targetCap
 	env.Parameters = params
 
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	budget, estimateDesc := estimateTaskBudget(env.TargetCapability, env.Parameters)
+	s.BroadcastEvent(SystemEvent{
+		Type:    "TASK_ESTIMATE",
+		Source:  "octo-brain",
+		Target:  targetCap,
+		Details: estimateDesc,
+	})
+	ctx, cancel := context.WithTimeout(r.Context(), budget)
 	defer cancel()
 
+	started := time.Now()
 	result, err := s.bus.Publish(ctx, env)
+	elapsed := time.Since(started)
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		replyText := fmt.Sprintf("Task dispatch failed: %v\n(Hint: Ensure an arm subscribing to '%s' capability is running and registered)", err, targetCap)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"role":  "assistant",
-			"reply": replyText,
-			"error": err.Error(),
+			"role":              "assistant",
+			"reply":             replyText,
+			"thinking":          fmt.Sprintf("Target: %s\n%s\nElapsed: %s\nError: %v", targetCap, estimateDesc, elapsed.Round(time.Millisecond), err),
+			"has_warning":       true,
+			"estimated_seconds": int(budget.Seconds()),
+			"error":             err.Error(),
 		})
 		return
 	}
 
-	replyText := formatStepReply(result, targetCap)
+	thinking, replyText, hasWarning := extractThinkingAndReply(result, targetCap, estimateDesc, elapsed)
 
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"role":                  "assistant",
 		"reply":                 replyText,
+		"thinking":              thinking,
+		"has_warning":           hasWarning,
+		"estimated_seconds":     int(budget.Seconds()),
 		"dispatched_capability": targetCap,
 		"envelope_id":           env.EnvelopeID,
 		"step_result":           result,
@@ -507,6 +557,8 @@ func (s *HTTPServer) brainDirectReply(ctx context.Context, userText string) stri
 			"Provide a concise, helpful answer and guide the user on how to interact with the system."
 		if reply, _, err := fc.Complete(ctx, sysPrompt, userText, 0.3); err == nil && strings.TrimSpace(reply) != "" {
 			return reply
+		} else if err != nil {
+			fmt.Fprintf(os.Stderr, "[Octo-Brain] frontier direct reply failed: %v\n", err)
 		}
 	}
 
@@ -692,16 +744,42 @@ func parseChatCommand(userText string, topology Topology, defaultFallback ...str
 										break
 									}
 								}
-								// Path syntax fallback if not existing yet on disk
-								if strings.HasSuffix(cleanWord, "/") || strings.HasSuffix(cleanWord, `\`) {
-									params["dir"] = cleanWord
-									break
-								} else if filepath.Ext(cleanWord) != "" {
-									params["path"] = cleanWord
-									break
-								} else {
-									params["dir"] = cleanWord
-									break
+								// Path syntax fallback only when token is pure ASCII path-like (avoids swallowing CJK prefix like "分析文档docs/PRD_CN.md")
+								isASCIIPath := true
+								for i := 0; i < len(cleanWord); i++ {
+									if cleanWord[i] > 127 {
+										isASCIIPath = false
+										break
+									}
+								}
+								if isASCIIPath {
+									if strings.HasSuffix(cleanWord, "/") || strings.HasSuffix(cleanWord, `\`) {
+										params["dir"] = cleanWord
+										break
+									} else if filepath.Ext(cleanWord) != "" {
+										params["path"] = cleanWord
+										break
+									} else {
+										params["dir"] = cleanWord
+										break
+									}
+								}
+							}
+						}
+
+						// 4. Embedded path fallback (handles CJK/no-space input like "分析一下中文文档docs/PRD_CN.md")
+						if _, hasDir := params["dir"]; !hasDir {
+							if _, hasPath := params["path"]; !hasPath {
+								embeddedPathRe := regexp.MustCompile(`[a-zA-Z0-9_.\-]+(?:/[a-zA-Z0-9_.\-]+)+`)
+								for _, cand := range embeddedPathRe.FindAllString(cleaned, -1) {
+									if fi, err := os.Stat(cand); err == nil {
+										if fi.IsDir() {
+											params["dir"] = cand
+										} else {
+											params["path"] = cand
+										}
+										break
+									}
 								}
 							}
 						}
@@ -817,6 +895,9 @@ func formatStepReply(result *protocol.StepResult, targetCap string) string {
 //go:embed web/index.html
 var defaultDashboardHTML []byte
 
+//go:embed web/favicon.ico
+var defaultFaviconICO []byte
+
 func (s *HTTPServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// If a custom or local file exists on disk, serve it dynamically (for development hot reload)
@@ -825,4 +906,1103 @@ func (s *HTTPServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = w.Write(defaultDashboardHTML)
+}
+
+func (s *HTTPServer) handleFavicon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/x-icon")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if diskContent, err := os.ReadFile("pkg/server/web/favicon.ico"); err == nil {
+		_, _ = w.Write(diskContent)
+		return
+	}
+	_, _ = w.Write(defaultFaviconICO)
+}
+
+var (
+	validArmIDRegex  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{1,63}$`)
+	validCapTagRegex = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
+	allowedWebTools  = map[string]bool{
+		"read_file":  true,
+		"write_file": true,
+		"list_dir":   true,
+		"env_info":   true,
+	}
+)
+
+type mountGenericArmRequest struct {
+	ArmID          string                   `json:"arm_id"`
+	RoleName       string                   `json:"role_name"`
+	CapabilityTags []string                 `json:"capability_tags"`
+	SLMModel       string                   `json:"slm_model,omitempty"`
+	SLMEndpoint    string                   `json:"slm_endpoint,omitempty"`
+	Tools          []string                 `json:"tools,omitempty"`
+	MCPServers     []config.MCPServerConfig `json:"mcp_servers,omitempty"`
+	Env            map[string]string        `json:"env,omitempty"`
+	AgentPrompt    string                   `json:"agent_prompt,omitempty"`
+	SkillName      string                   `json:"skill_name,omitempty"`
+	SkillPrompt    string                   `json:"skill_prompt,omitempty"`
+	Persist        bool                     `json:"persist,omitempty"`
+	AuthKey        string                   `json:"auth_key,omitempty"`
+}
+
+func (s *HTTPServer) handleMountGenericArm(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodPut {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req mountGenericArmRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+		return
+	}
+	if !s.checkArmAuth(r, req.AuthKey) {
+		http.Error(w, "unauthorized: invalid or missing arm admission key", http.StatusUnauthorized)
+		return
+	}
+	req.ArmID = strings.TrimSpace(req.ArmID)
+	if !validArmIDRegex.MatchString(req.ArmID) {
+		http.Error(w, "invalid arm_id: must be 2-64 chars matching [a-zA-Z0-9_-]", http.StatusBadRequest)
+		return
+	}
+	if len(req.CapabilityTags) == 0 {
+		http.Error(w, "at least one capability_tag is required", http.StatusBadRequest)
+		return
+	}
+	for _, capTag := range req.CapabilityTags {
+		if !validCapTagRegex.MatchString(capTag) {
+			http.Error(w, fmt.Sprintf("invalid capability tag %q", capTag), http.StatusBadRequest)
+			return
+		}
+	}
+	if len(req.MCPServers) > 0 && !s.config.AllowWebMCP {
+		http.Error(w, "mcp_servers injection via Web UI is disabled by server security policy", http.StatusForbidden)
+		return
+	}
+
+	var toolBindings []config.ToolBindingConfig
+	enabledTrue := true
+	for _, tName := range req.Tools {
+		tName = strings.TrimSpace(tName)
+		if tName == "" {
+			continue
+		}
+		if !allowedWebTools[tName] {
+			http.Error(w, fmt.Sprintf("tool %q is not in Web UI allowlist", tName), http.StatusBadRequest)
+			return
+		}
+		toolBindings = append(toolBindings, config.ToolBindingConfig{Name: tName, Enabled: &enabledTrue})
+	}
+
+	if wsRoot, ok := req.Env["WORKSPACE_ROOT"]; ok && strings.Contains(wsRoot, "..") {
+		http.Error(w, "WORKSPACE_ROOT cannot contain '..' traversal segments", http.StatusBadRequest)
+		return
+	}
+
+	var slmProf *config.SLMProfileConfig
+	if req.SLMModel != "" && req.SLMModel != "none" {
+		endpoint := req.SLMEndpoint
+		if endpoint == "" {
+			endpoint = "http://localhost:11434"
+		}
+		slmProf = &config.SLMProfileConfig{
+			Engine:   "ollama",
+			Model:    req.SLMModel,
+			Endpoint: endpoint,
+		}
+	}
+
+	var inlineSkills []protocol.SkillManifest
+	if strings.TrimSpace(req.SkillPrompt) != "" {
+		skillName := strings.TrimSpace(req.SkillName)
+		if skillName == "" {
+			skillName = req.ArmID + "_skill"
+		}
+		inlineSkills = append(inlineSkills, protocol.SkillManifest{
+			ID:           strings.ReplaceAll(strings.ToLower(skillName), " ", "_"),
+			Name:         skillName,
+			Category:     "custom/web-injected",
+			Description:  req.RoleName,
+			SystemPrompt: req.SkillPrompt,
+			Version:      "1.0.0",
+		})
+	}
+
+	manifest, handler, err := generic.NewGenericArm(r.Context(), generic.GenericArmConfig{
+		ArmID: req.ArmID,
+		WorkloadCfg: config.ArmWorkloadConfig{
+			Driver:         "generic",
+			CapabilityTags: req.CapabilityTags,
+			Tools:          toolBindings,
+			MCPServers:     req.MCPServers,
+			Env:            req.Env,
+		},
+		SLMProfile:   slmProf,
+		AgentPrompt:  req.AgentPrompt,
+		SkillPrompts: inlineSkills,
+		TTL:          time.Hour,
+	}, s.substrate, s.finops)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.RoleName != "" {
+		manifest.RoleName = req.RoleName
+	}
+
+	// Subscribe handler on nervous bus
+	if b, ok := s.bus.(interface{ Subscribe(string, bus.MessageHandler) }); ok {
+		for _, capTag := range manifest.CapabilityTags {
+			b.Subscribe(capTag, handler)
+		}
+	} else if b, ok := s.bus.(interface{ Subscribe(string, bus.MessageHandler) error }); ok {
+		for _, capTag := range manifest.CapabilityTags {
+			if err := b.Subscribe(capTag, handler); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+	}
+
+	// Register arm manifest on ring registry
+	if reg, ok := s.registry.(interface{ RegisterArm(*protocol.ArmManifest) error }); ok {
+		if err := reg.RegisterArm(manifest); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+
+	// Maintain heartbeat for mounted arm
+	s.mu.Lock()
+	if prevCancel, exists := s.mountedArms[manifest.ArmID]; exists {
+		prevCancel()
+	}
+	hbCtx, hbCancel := context.WithCancel(context.Background())
+	s.mountedArms[manifest.ArmID] = hbCancel
+	s.mu.Unlock()
+
+	if reg, ok := s.registry.(interface{ Heartbeat(string, int, string) error }); ok {
+		armID := manifest.ArmID
+		go func() {
+			tick := time.NewTicker(2 * time.Second)
+			defer tick.Stop()
+			for {
+				select {
+				case <-hbCtx.Done():
+					return
+				case <-tick.C:
+					_ = reg.Heartbeat(armID, 0, "HEALTHY")
+				}
+			}
+		}()
+	}
+
+	// Optional persistence under workspace arms/<arm_id>/
+	persistedPath := ""
+	if req.Persist {
+		armDir := filepath.Join(s.config.WorkspaceArmsDir, req.ArmID)
+		if err := os.MkdirAll(armDir, 0755); err == nil {
+			persistedPath = armDir
+			if strings.TrimSpace(req.AgentPrompt) != "" {
+				_ = os.WriteFile(filepath.Join(armDir, "AGENT.md"), []byte(req.AgentPrompt), 0644)
+			}
+			var sb strings.Builder
+			sb.WriteString("arm:\n")
+			sb.WriteString(fmt.Sprintf("  id: %q\n", manifest.ArmID))
+			sb.WriteString(fmt.Sprintf("  role_name: %q\n", manifest.RoleName))
+			sb.WriteString("  runtime_adapter: \"slm-ganglion\"\n")
+			sb.WriteString("capabilities:\n")
+			for _, c := range manifest.CapabilityTags {
+				sb.WriteString(fmt.Sprintf("  - name: %q\n", c))
+			}
+			if len(toolBindings) > 0 {
+				sb.WriteString("tools:\n")
+				for _, tb := range toolBindings {
+					sb.WriteString(fmt.Sprintf("  - name: %q\n    enabled: true\n", tb.Name))
+				}
+			}
+			if len(inlineSkills) > 0 {
+				skillDir := filepath.Join(armDir, "skills", inlineSkills[0].ID)
+				_ = os.MkdirAll(skillDir, 0755)
+				_ = os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(inlineSkills[0].SystemPrompt), 0644)
+				sb.WriteString("skills:\n")
+				sb.WriteString(fmt.Sprintf("  - id: %q\n    name: %q\n    file: \"skills/%s/SKILL.md\"\n", inlineSkills[0].ID, inlineSkills[0].Name, inlineSkills[0].ID))
+			}
+			_ = os.WriteFile(filepath.Join(armDir, "arm.yaml"), []byte(sb.String()), 0644)
+		}
+	}
+
+	s.BroadcastEvent(SystemEvent{
+		Type:    "ARM_MOUNTED",
+		Source:  "web-ui",
+		Target:  manifest.ArmID,
+		Details: fmt.Sprintf("Hot-mounted generic arm %s (%v)", manifest.ArmID, manifest.CapabilityTags),
+	})
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":         "MOUNTED",
+		"arm_id":         manifest.ArmID,
+		"persisted_path": persistedPath,
+		"manifest":       manifest,
+	})
+}
+
+func (s *HTTPServer) handleUnmountGenericArm(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodDelete {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		ArmID   string `json:"arm_id"`
+		AuthKey string `json:"auth_key"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !s.checkArmAuth(r, req.AuthKey) {
+		http.Error(w, "unauthorized: invalid or missing arm admission key", http.StatusUnauthorized)
+		return
+	}
+	armID := strings.TrimSpace(req.ArmID)
+	if armID == "" {
+		armID = strings.TrimSpace(r.URL.Query().Get("arm_id"))
+	}
+	if armID == "" {
+		http.Error(w, "arm_id is required", http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	if cancel, ok := s.mountedArms[armID]; ok {
+		cancel()
+		delete(s.mountedArms, armID)
+	}
+	if s.runtimeCfg != nil && s.runtimeCfg.Arms != nil {
+		delete(s.runtimeCfg.Arms, armID)
+	}
+	s.mu.Unlock()
+
+	if reg, ok := s.registry.(interface{ Heartbeat(string, int, string) error }); ok {
+		_ = reg.Heartbeat(armID, 0, "OFFLINE")
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "UNMOUNTED", "arm_id": armID})
+}
+
+// routeViaFrontier uses Octo-Brain's FrontierClient to semantically match natural language
+// (in any language) against currently registered edge arm capabilities.
+func (s *HTTPServer) routeViaFrontier(ctx context.Context, userText string, existingParams map[string]any) (string, map[string]any) {
+	s.mu.RLock()
+	fc := s.frontier
+	s.mu.RUnlock()
+	if fc == nil || s.registry == nil {
+		return "", existingParams
+	}
+
+	activeArms := s.registry.ListHealthyArms()
+	if len(activeArms) == 0 {
+		return "", existingParams
+	}
+
+	var catalog strings.Builder
+	validCaps := make(map[string]string)
+	for _, arm := range activeArms {
+		for _, capTag := range arm.CapabilityTags {
+			validCaps[strings.ToLower(capTag)] = capTag
+			catalog.WriteString(fmt.Sprintf("- capability: %q (arm: %s, role: %s)\n", capTag, arm.ArmID, arm.RoleName))
+		}
+		for _, sk := range arm.Skills {
+			catalog.WriteString(fmt.Sprintf("  skill: %s - %s\n", sk.Name, sk.Description))
+		}
+	}
+
+	paramsJSON, _ := json.Marshal(existingParams)
+	sysPrompt := "You are Octo-Brain's semantic router. Match the user's request (in any language, e.g. Chinese or English) to the best active edge arm capability.\n" +
+		"Do NOT refuse or ask for file contents—the edge arm will read the file/URL/directory itself.\n" +
+		"Reply ONLY with a single JSON object: {\"target_capability\":\"<capability_from_list_or_empty>\",\"parameters\":{}}.\n" +
+		"Active Capabilities:\n" + catalog.String() +
+		"Extracted Parameters: " + string(paramsJSON)
+
+	reply, _, err := fc.Complete(ctx, sysPrompt, userText, 0.0)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[Octo-Brain] frontier semantic routing failed: %v\n", err)
+		return "", existingParams
+	}
+	if strings.TrimSpace(reply) == "" {
+		return "", existingParams
+	}
+
+	cleaned := strings.TrimSpace(reply)
+	if start := strings.Index(cleaned, "<think>"); start != -1 {
+		if end := strings.Index(cleaned[start:], "</think>"); end != -1 {
+			cleaned = strings.TrimSpace(cleaned[:start] + cleaned[start+end+len("</think>"):])
+		}
+	}
+	cleaned = strings.TrimPrefix(cleaned, "```json")
+	cleaned = strings.TrimPrefix(cleaned, "```")
+	cleaned = strings.TrimSuffix(cleaned, "```")
+	cleaned = strings.TrimSpace(cleaned)
+	if objStart := strings.Index(cleaned, "{"); objStart != -1 {
+		if objEnd := strings.LastIndex(cleaned, "}"); objEnd > objStart {
+			cleaned = cleaned[objStart : objEnd+1]
+		}
+	}
+
+	var decision struct {
+		TargetCapability string         `json:"target_capability"`
+		Parameters       map[string]any `json:"parameters"`
+	}
+	if err := json.Unmarshal([]byte(cleaned), &decision); err != nil {
+		fmt.Fprintf(os.Stderr, "[Octo-Brain] router JSON parse failed (%v), raw reply: %s\n", err, reply)
+		return "", existingParams
+	}
+	canonical, ok := validCaps[strings.ToLower(strings.TrimSpace(decision.TargetCapability))]
+	if !ok {
+		if decision.TargetCapability != "" {
+			fmt.Fprintf(os.Stderr, "[Octo-Brain] router returned unknown capability %q\n", decision.TargetCapability)
+		}
+		return "", existingParams
+	}
+
+	merged := make(map[string]any)
+	for k, v := range decision.Parameters {
+		merged[normalizeParamKey(k)] = v
+	}
+	for k, v := range existingParams {
+		merged[k] = v
+	}
+	if _, hasMsg := merged["msg"]; !hasMsg {
+		merged["msg"] = userText
+	}
+	return canonical, merged
+}
+
+// SetRuntimeConfig attaches the active runtime configuration so the Web UI can inspect and update it.
+func (s *HTTPServer) SetRuntimeConfig(cfg *config.Config) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runtimeCfg = cfg
+}
+
+func (s *HTTPServer) handleConfig(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.mu.RLock()
+		cfg := s.runtimeCfg
+		admKeyConfigured := s.config.ArmAdmissionKey != ""
+		s.mu.RUnlock()
+		if cfg == nil {
+			cfg = &config.Config{}
+		}
+		apiKeySet := cfg.Brain.FrontierAPIKeyEnv != "" && os.Getenv(cfg.Brain.FrontierAPIKeyEnv) != ""
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"profile":                      cfg.Profile,
+			"arm_admission_key_configured": admKeyConfigured,
+			"system": map[string]any{
+				"profile":          cfg.Profile,
+				"ring_type":        cfg.Ring.RegistryType,
+				"substrate_type":   cfg.Substrate.Type,
+				"bus_type":         cfg.Bus.Type,
+				"sandbox_provider": cfg.Sandbox.Provider,
+				"allow_web_mcp":    s.config.AllowWebMCP,
+			},
+			"frontier": map[string]any{
+				"provider":           cfg.Brain.FrontierProvider,
+				"base_url":           cfg.Brain.FrontierBaseURL,
+				"model":              cfg.Brain.FrontierModel,
+				"api_key_env":        cfg.Brain.FrontierAPIKeyEnv,
+				"api_key_configured": apiKeySet,
+				"temperature":        cfg.Brain.FrontierTemperature,
+			},
+			"arm_discovery": cfg.ArmDiscovery,
+			"slm_catalog":   cfg.SLMCatalog,
+			"arms_manager":  cfg.ArmsManager,
+			"arms":          cfg.Arms,
+		})
+
+	case http.MethodPost:
+		var req struct {
+			Frontier *struct {
+				Provider    string   `json:"provider"`
+				BaseURL     string   `json:"base_url"`
+				Model       string   `json:"model"`
+				APIKey      string   `json:"api_key"`
+				APIKeyEnv   string   `json:"api_key_env"`
+				Temperature *float64 `json:"temperature"`
+			} `json:"frontier,omitempty"`
+			ArmDiscovery    *config.ArmDiscoveryConfig `json:"arm_discovery,omitempty"`
+			SLMCatalog      *config.SLMCatalogConfig   `json:"slm_catalog,omitempty"`
+			ArmAdmissionKey *string                    `json:"arm_admission_key,omitempty"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+			return
+		}
+
+		s.mu.Lock()
+		if s.runtimeCfg == nil {
+			s.runtimeCfg = &config.Config{}
+		}
+		if req.ArmAdmissionKey != nil {
+			s.config.ArmAdmissionKey = strings.TrimSpace(*req.ArmAdmissionKey)
+		}
+		if req.ArmDiscovery != nil {
+			s.runtimeCfg.ArmDiscovery = *req.ArmDiscovery
+		}
+		if req.SLMCatalog != nil {
+			s.runtimeCfg.SLMCatalog = *req.SLMCatalog
+		}
+		if req.Frontier != nil {
+			if req.Frontier.Provider != "" {
+				s.runtimeCfg.Brain.FrontierProvider = req.Frontier.Provider
+			}
+			if req.Frontier.BaseURL != "" {
+				s.runtimeCfg.Brain.FrontierBaseURL = req.Frontier.BaseURL
+			}
+			if req.Frontier.Model != "" {
+				s.runtimeCfg.Brain.FrontierModel = req.Frontier.Model
+			}
+			if req.Frontier.APIKeyEnv != "" {
+				s.runtimeCfg.Brain.FrontierAPIKeyEnv = req.Frontier.APIKeyEnv
+			}
+			if req.Frontier.Temperature != nil {
+				s.runtimeCfg.Brain.FrontierTemperature = *req.Frontier.Temperature
+			}
+			if s.runtimeCfg.Brain.FrontierBaseURL != "" && s.runtimeCfg.Brain.FrontierModel != "" {
+				apiKey := req.Frontier.APIKey
+				if apiKey == "" && s.runtimeCfg.Brain.FrontierAPIKeyEnv != "" {
+					apiKey = os.Getenv(s.runtimeCfg.Brain.FrontierAPIKeyEnv)
+				}
+				baseURL := strings.TrimRight(s.runtimeCfg.Brain.FrontierBaseURL, "/")
+				isOllama := strings.EqualFold(s.runtimeCfg.Brain.FrontierProvider, "ollama")
+				if isOllama && !strings.HasSuffix(baseURL, "/v1") {
+					baseURL += "/v1"
+				}
+				s.frontier = brain.NewFrontierClient(brain.FrontierClientConfig{
+					BaseURL:         baseURL,
+					Model:           s.runtimeCfg.Brain.FrontierModel,
+					APIKey:          apiKey,
+					Timeout:         60 * time.Second,
+					DisableThinking: isOllama,
+				})
+			}
+		}
+		s.mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "UPDATED"})
+
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// estimateTaskBudget scales execution timeout dynamically with directory file count or file size
+// so large Map-Reduce workloads are not prematurely cancelled by a fixed short timeout.
+func estimateTaskBudget(targetCap string, params map[string]any) (time.Duration, string) {
+	const minBudget = 120 * time.Second
+	const maxBudget = 900 * time.Second
+
+	if params != nil {
+		dirPath, _ := params["dir"].(string)
+		if dirPath == "" {
+			dirPath, _ = params["directory"].(string)
+		}
+		if dirPath != "" {
+			fileCount := 0
+			var totalBytes int64
+			_ = filepath.Walk(dirPath, func(p string, info os.FileInfo, err error) error {
+				if err != nil || info == nil {
+					return nil
+				}
+				if info.IsDir() {
+					name := info.Name()
+					if strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" || name == "bin" {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				ext := strings.ToLower(filepath.Ext(p))
+				if ext == ".md" || ext == ".txt" || ext == ".yaml" || ext == ".yml" {
+					fileCount++
+					totalBytes += info.Size()
+				}
+				return nil
+			})
+			if fileCount > 0 {
+				chunks := int(totalBytes/3500) + fileCount
+				budget := 30*time.Second + time.Duration(fileCount)*25*time.Second + time.Duration(chunks)*10*time.Second
+				if budget < minBudget {
+					budget = minBudget
+				}
+				if budget > maxBudget {
+					budget = maxBudget
+				}
+				return budget, fmt.Sprintf("Directory workload: %d files (%d KB), dynamic budget %ds", fileCount, totalBytes/1024, int(budget.Seconds()))
+			}
+		}
+
+		filePath, _ := params["path"].(string)
+		if filePath != "" {
+			if fi, err := os.Stat(filePath); err == nil && !fi.IsDir() {
+				chunks := int(fi.Size()/3500) + 1
+				budget := 60*time.Second + time.Duration(chunks)*30*time.Second
+				if budget < minBudget {
+					budget = minBudget
+				}
+				if budget > maxBudget {
+					budget = maxBudget
+				}
+				return budget, fmt.Sprintf("File workload: %d KB (~%d chunks), dynamic budget %ds", fi.Size()/1024, chunks, int(budget.Seconds()))
+			}
+		}
+	}
+	return minBudget, fmt.Sprintf("Standard workload (%s), budget %ds", targetCap, int(minBudget.Seconds()))
+}
+
+// extractThinkingAndReply separates execution trace / degradation notices into a collapsible thinking block
+// while keeping the formal result clean and high-contrast.
+func extractThinkingAndReply(result *protocol.StepResult, targetCap, estimateDesc string, elapsed time.Duration) (thinking string, reply string, hasWarning bool) {
+	var trace []string
+	trace = append(trace, fmt.Sprintf("Routed capability: %s", targetCap))
+	if estimateDesc != "" {
+		trace = append(trace, estimateDesc)
+	}
+	trace = append(trace, fmt.Sprintf("Elapsed: %s", elapsed.Round(time.Millisecond)))
+
+	if result != nil && result.Metadata != nil {
+		if w, ok := result.Metadata["worker_id"]; ok {
+			trace = append(trace, fmt.Sprintf("Worker: %v", w))
+		}
+		if eng, ok := result.Metadata["engine"]; ok {
+			trace = append(trace, fmt.Sprintf("Engine: %v", eng))
+		}
+		if tier, ok := result.Metadata["resolution_tier"]; ok {
+			trace = append(trace, fmt.Sprintf("Resolution tier: %v", tier))
+		}
+		if tools, ok := result.Metadata["tools_invoked"]; ok {
+			trace = append(trace, fmt.Sprintf("Tools invoked: %v", tools))
+		}
+		if slmErr, ok := result.Metadata["slm_error"]; ok {
+			hasWarning = true
+			trace = append(trace, fmt.Sprintf("SLM notice: %v", slmErr))
+		}
+		if warn, ok := result.Metadata["mcp_init_warnings"]; ok {
+			hasWarning = true
+			trace = append(trace, fmt.Sprintf("MCP warnings: %v", warn))
+		}
+	}
+
+	rawReply := formatStepReply(result, targetCap)
+	var cleanLines []string
+	for _, line := range strings.Split(rawReply, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.Contains(trimmed, "[Notice: Local SLM") {
+			hasWarning = true
+			trace = append(trace, strings.TrimPrefix(trimmed, "• "))
+			continue
+		}
+		cleanLines = append(cleanLines, line)
+	}
+
+	reply = strings.TrimSpace(strings.Join(cleanLines, "\n"))
+	if reply == "" {
+		reply = rawReply
+	}
+	thinking = strings.Join(trace, "\n")
+	return thinking, reply, hasWarning
+}
+
+func (s *HTTPServer) checkArmAuth(r *http.Request, bodyKey string) bool {
+	s.mu.RLock()
+	required := s.config.ArmAdmissionKey
+	s.mu.RUnlock()
+	if required == "" {
+		return true
+	}
+	headerKey := strings.TrimSpace(r.Header.Get("X-Octpex-Arm-Key"))
+	if headerKey != "" && headerKey == required {
+		return true
+	}
+	return bodyKey != "" && bodyKey == required
+}
+
+func (s *HTTPServer) handleModels(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	switch r.Method {
+	case http.MethodGet:
+		s.mu.RLock()
+		cfg := s.runtimeCfg
+		if cfg == nil {
+			cfg = &config.Config{}
+		}
+		var list []map[string]any
+		// 1. Active Frontier Brain model (if not already listed in LLMProviders)
+		activeModelID := ""
+		if cfg.Brain.FrontierModel != "" {
+			matched := false
+			for id, p := range cfg.LLMProviders {
+				if p.Model == cfg.Brain.FrontierModel && p.BaseURL == cfg.Brain.FrontierBaseURL {
+					activeModelID = id
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				hasKey := s.modelAPIKeys["__active_brain__"] != "" || (cfg.Brain.FrontierAPIKeyEnv != "" && os.Getenv(cfg.Brain.FrontierAPIKeyEnv) != "")
+				list = append(list, map[string]any{
+					"id":                 "active-frontier",
+					"tier":               "brain",
+					"provider":           cfg.Brain.FrontierProvider,
+					"model":              cfg.Brain.FrontierModel,
+					"base_url":           cfg.Brain.FrontierBaseURL,
+					"api_key_env":        cfg.Brain.FrontierAPIKeyEnv,
+					"api_key_configured": hasKey,
+					"is_active":          true,
+					"purpose":            "Central Brain Frontier Reasoning",
+				})
+			}
+		}
+		for id, p := range cfg.LLMProviders {
+			hasKey := s.modelAPIKeys["brain:"+id] != "" || (p.APIKeyEnv != "" && os.Getenv(p.APIKeyEnv) != "")
+			list = append(list, map[string]any{
+				"id":                 id,
+				"tier":               "brain",
+				"provider":           p.Provider,
+				"model":              p.Model,
+				"base_url":           p.BaseURL,
+				"api_key_env":        p.APIKeyEnv,
+				"api_key_configured": hasKey,
+				"is_active":          id == activeModelID,
+				"purpose":            p.Purpose,
+			})
+		}
+		// 2. Edge SLM Catalog models
+		for id, p := range cfg.SLMCatalog.Profiles {
+			hasKey := s.modelAPIKeys["slm:"+id] != ""
+			list = append(list, map[string]any{
+				"id":                 id,
+				"tier":               "slm",
+				"provider":           p.Engine,
+				"model":              p.Model,
+				"base_url":           p.ResolveBaseURL(),
+				"api_key_configured": hasKey,
+				"is_active":          id == cfg.SLMCatalog.DefaultSLM,
+				"purpose":            p.Purpose,
+			})
+		}
+		s.mu.RUnlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"models": list})
+
+	case http.MethodPost:
+		var req struct {
+			ID        string `json:"id"`
+			Tier      string `json:"tier"` // "brain" or "slm"
+			Provider  string `json:"provider"`
+			Model     string `json:"model"`
+			BaseURL   string `json:"base_url"`
+			APIKey    string `json:"api_key"`
+			APIKeyEnv string `json:"api_key_env"`
+			Purpose   string `json:"purpose"`
+			SetActive bool   `json:"set_active"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+			return
+		}
+		req.ID = strings.TrimSpace(req.ID)
+		req.Model = strings.TrimSpace(req.Model)
+		if req.ID == "" || req.Model == "" {
+			http.Error(w, "id and model are required", http.StatusBadRequest)
+			return
+		}
+		if req.Tier != "brain" && req.Tier != "slm" {
+			http.Error(w, "tier must be 'brain' or 'slm'", http.StatusBadRequest)
+			return
+		}
+
+		s.mu.Lock()
+		if s.runtimeCfg == nil {
+			s.runtimeCfg = &config.Config{}
+		}
+		if req.Tier == "brain" {
+			if s.runtimeCfg.LLMProviders == nil {
+				s.runtimeCfg.LLMProviders = make(map[string]config.LLMProviderConfig)
+			}
+			s.runtimeCfg.LLMProviders[req.ID] = config.LLMProviderConfig{
+				Provider:  req.Provider,
+				BaseURL:   req.BaseURL,
+				APIKeyEnv: req.APIKeyEnv,
+				Model:     req.Model,
+				Purpose:   req.Purpose,
+			}
+			if req.APIKey != "" {
+				s.modelAPIKeys["brain:"+req.ID] = req.APIKey
+			}
+			if req.SetActive || s.runtimeCfg.Brain.FrontierModel == "" {
+				s.runtimeCfg.Brain.FrontierProvider = req.Provider
+				s.runtimeCfg.Brain.FrontierBaseURL = req.BaseURL
+				s.runtimeCfg.Brain.FrontierModel = req.Model
+				s.runtimeCfg.Brain.FrontierAPIKeyEnv = req.APIKeyEnv
+				apiKey := req.APIKey
+				if apiKey == "" {
+					apiKey = s.modelAPIKeys["brain:"+req.ID]
+				}
+				if apiKey == "" && req.APIKeyEnv != "" {
+					apiKey = os.Getenv(req.APIKeyEnv)
+				}
+				if apiKey != "" {
+					s.modelAPIKeys["__active_brain__"] = apiKey
+				}
+				baseURL := strings.TrimRight(req.BaseURL, "/")
+				isOllama := strings.EqualFold(req.Provider, "ollama")
+				if isOllama && baseURL != "" && !strings.HasSuffix(baseURL, "/v1") {
+					baseURL += "/v1"
+				}
+				if baseURL != "" {
+					s.frontier = brain.NewFrontierClient(brain.FrontierClientConfig{
+						BaseURL:         baseURL,
+						Model:           req.Model,
+						APIKey:          apiKey,
+						Timeout:         60 * time.Second,
+						DisableThinking: isOllama,
+					})
+				}
+			}
+		} else {
+			if s.runtimeCfg.SLMCatalog.Profiles == nil {
+				s.runtimeCfg.SLMCatalog.Profiles = make(map[string]config.SLMProfileConfig)
+			}
+			engine := req.Provider
+			if engine == "" {
+				engine = "ollama"
+			}
+			s.runtimeCfg.SLMCatalog.Profiles[req.ID] = config.SLMProfileConfig{
+				Engine:  engine,
+				BaseURL: req.BaseURL,
+				Model:   req.Model,
+				Purpose: req.Purpose,
+			}
+			if req.APIKey != "" {
+				s.modelAPIKeys["slm:"+req.ID] = req.APIKey
+			}
+			if req.SetActive || s.runtimeCfg.SLMCatalog.DefaultSLM == "" {
+				s.runtimeCfg.SLMCatalog.DefaultSLM = req.ID
+			}
+		}
+		s.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "SAVED", "id": req.ID, "tier": req.Tier})
+
+	case http.MethodDelete:
+		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		tier := strings.TrimSpace(r.URL.Query().Get("tier"))
+		if id == "" {
+			http.Error(w, "id is required", http.StatusBadRequest)
+			return
+		}
+		s.mu.Lock()
+		if s.runtimeCfg != nil {
+			if tier == "slm" {
+				delete(s.runtimeCfg.SLMCatalog.Profiles, id)
+				delete(s.modelAPIKeys, "slm:"+id)
+				if s.runtimeCfg.SLMCatalog.DefaultSLM == id {
+					s.runtimeCfg.SLMCatalog.DefaultSLM = ""
+				}
+			} else {
+				delete(s.runtimeCfg.LLMProviders, id)
+				delete(s.modelAPIKeys, "brain:"+id)
+			}
+		}
+		s.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "DELETED", "id": id})
+
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *HTTPServer) handleArmsCRUD(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	switch r.Method {
+	case http.MethodGet:
+		var healthy []*protocol.ArmManifest
+		if s.registry != nil {
+			healthy = s.registry.ListHealthyArms()
+		}
+		healthyMap := make(map[string]*protocol.ArmManifest)
+		for _, a := range healthy {
+			healthyMap[a.ArmID] = a
+		}
+
+		s.mu.RLock()
+		cfg := s.runtimeCfg
+		s.mu.RUnlock()
+
+		var rows []map[string]any
+		seen := make(map[string]bool)
+		if cfg != nil {
+			for name, wCfg := range cfg.Arms {
+				seen[name] = true
+				status := "STOPPED"
+				caps := wCfg.CapabilityTags
+				roleName := name
+				endpoint := wCfg.Endpoint
+				if live, ok := healthyMap[name]; ok {
+					status = live.Telemetry.Status
+					if len(live.CapabilityTags) > 0 {
+						caps = live.CapabilityTags
+					}
+					roleName = live.RoleName
+					endpoint = live.Endpoint
+				}
+				rows = append(rows, map[string]any{
+					"arm_id":          name,
+					"role_name":       roleName,
+					"driver":          wCfg.Driver,
+					"slm_profile":     wCfg.SLMProfile,
+					"capability_tags": caps,
+					"endpoint":        endpoint,
+					"status":          status,
+					"active":          cfg.IsArmActive(name),
+				})
+			}
+		}
+		for _, live := range healthy {
+			if seen[live.ArmID] {
+				continue
+			}
+			rows = append(rows, map[string]any{
+				"arm_id":          live.ArmID,
+				"role_name":       live.RoleName,
+				"driver":          live.RuntimeAdapter,
+				"slm_profile":     live.SLMProfile.Model,
+				"capability_tags": live.CapabilityTags,
+				"endpoint":        live.Endpoint,
+				"status":          live.Telemetry.Status,
+				"active":          true,
+			})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"arms": rows})
+
+	case http.MethodPost, http.MethodPut:
+		s.handleMountGenericArm(w, r)
+
+	case http.MethodDelete:
+		s.handleUnmountGenericArm(w, r)
+
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *HTTPServer) resolveModelCredentials(id, tier, provider, baseURL, model, apiKey, apiKeyEnv string) (string, string, string, string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if id != "" && s.runtimeCfg != nil {
+		if tier == "slm" {
+			if p, ok := s.runtimeCfg.SLMCatalog.Profiles[id]; ok {
+				if provider == "" {
+					provider = p.Engine
+				}
+				if baseURL == "" {
+					baseURL = p.ResolveBaseURL()
+				}
+				if model == "" {
+					model = p.Model
+				}
+				if apiKey == "" {
+					apiKey = s.modelAPIKeys["slm:"+id]
+				}
+			}
+		} else {
+			if id == "active-frontier" {
+				if provider == "" {
+					provider = s.runtimeCfg.Brain.FrontierProvider
+				}
+				if baseURL == "" {
+					baseURL = s.runtimeCfg.Brain.FrontierBaseURL
+				}
+				if model == "" {
+					model = s.runtimeCfg.Brain.FrontierModel
+				}
+				if apiKeyEnv == "" {
+					apiKeyEnv = s.runtimeCfg.Brain.FrontierAPIKeyEnv
+				}
+				if apiKey == "" {
+					apiKey = s.modelAPIKeys["__active_brain__"]
+				}
+			} else if p, ok := s.runtimeCfg.LLMProviders[id]; ok {
+				if provider == "" {
+					provider = p.Provider
+				}
+				if baseURL == "" {
+					baseURL = p.BaseURL
+				}
+				if model == "" {
+					model = p.Model
+				}
+				if apiKeyEnv == "" {
+					apiKeyEnv = p.APIKeyEnv
+				}
+				if apiKey == "" {
+					apiKey = s.modelAPIKeys["brain:"+id]
+				}
+			}
+		}
+	}
+	if apiKey == "" && apiKeyEnv != "" {
+		apiKey = os.Getenv(apiKeyEnv)
+	}
+	return provider, baseURL, model, apiKey
+}
+
+// handleTestModel sends a lightweight "Hi" probe to verify model connectivity and credentials.
+func (s *HTTPServer) handleTestModel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		ID        string `json:"id"`
+		Tier      string `json:"tier"`
+		Provider  string `json:"provider"`
+		BaseURL   string `json:"base_url"`
+		Model     string `json:"model"`
+		APIKey    string `json:"api_key"`
+		APIKeyEnv string `json:"api_key_env"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+		return
+	}
+	provider, baseURL, model, apiKey := s.resolveModelCredentials(req.ID, req.Tier, req.Provider, req.BaseURL, req.Model, req.APIKey, req.APIKeyEnv)
+	if baseURL == "" || model == "" {
+		http.Error(w, "base_url and model are required", http.StatusBadRequest)
+		return
+	}
+
+	normURL := strings.TrimRight(baseURL, "/")
+	isOllama := strings.EqualFold(provider, "ollama")
+	if isOllama && !strings.HasSuffix(normURL, "/v1") {
+		normURL += "/v1"
+	}
+
+	fc := brain.NewFrontierClient(brain.FrontierClientConfig{
+		BaseURL:         normURL,
+		Model:           model,
+		APIKey:          apiKey,
+		Timeout:         20 * time.Second,
+		DisableThinking: isOllama,
+	})
+
+	started := time.Now()
+	reply, _, err := fc.Complete(r.Context(), "Reply concisely.", "Hi", 0.0)
+	latencyMs := time.Since(started).Milliseconds()
+
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":     "FAILED",
+			"latency_ms": latencyMs,
+			"error":      err.Error(),
+		})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":     "OK",
+		"latency_ms": latencyMs,
+		"reply":      strings.TrimSpace(reply),
+	})
+}
+
+// handleDiscoverModels queries the provider's model listing endpoint (/api/tags for Ollama, /models for OpenAI-compatible).
+func (s *HTTPServer) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		ID        string `json:"id"`
+		Tier      string `json:"tier"`
+		Provider  string `json:"provider"`
+		BaseURL   string `json:"base_url"`
+		APIKey    string `json:"api_key"`
+		APIKeyEnv string `json:"api_key_env"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+		return
+	}
+	provider, baseURL, _, apiKey := s.resolveModelCredentials(req.ID, req.Tier, req.Provider, req.BaseURL, "", req.APIKey, req.APIKeyEnv)
+	if baseURL == "" {
+		http.Error(w, "base_url is required", http.StatusBadRequest)
+		return
+	}
+
+	normURL := strings.TrimRight(baseURL, "/")
+	isOllama := strings.EqualFold(provider, "ollama")
+	targetURL := normURL + "/models"
+	if isOllama {
+		normURL = strings.TrimSuffix(normURL, "/v1")
+		targetURL = normURL + "/api/tags"
+	}
+
+	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if apiKey != "" {
+		if strings.EqualFold(provider, "anthropic") {
+			httpReq.Header.Set("x-api-key", apiKey)
+			httpReq.Header.Set("anthropic-version", "2023-06-01")
+		} else {
+			httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+		}
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("discover request failed: %v", err), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		http.Error(w, fmt.Sprintf("provider returned HTTP %d", resp.StatusCode), http.StatusBadGateway)
+		return
+	}
+
+	var discovered []string
+	if isOllama {
+		var tags struct {
+			Models []struct {
+				Name string `json:"name"`
+			} `json:"models"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&tags); err == nil {
+			for _, m := range tags.Models {
+				if m.Name != "" {
+					discovered = append(discovered, m.Name)
+				}
+			}
+		}
+	} else {
+		var modelsResp struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&modelsResp); err == nil {
+			for _, m := range modelsResp.Data {
+				if m.ID != "" {
+					discovered = append(discovered, m.ID)
+				}
+			}
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"models": discovered})
 }

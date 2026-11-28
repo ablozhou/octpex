@@ -6,7 +6,7 @@ import (
 )
 
 // ArmRuntimeAdapterSPI defines the pluggable lifecycle and step execution contract
-// implemented by all Arm worker runtimes (Level 0 Native, Level 1 SLM, Level 2 ADK/LangGraph, Level 3 AutoGen/CrewAI).
+// implemented by all Arm worker runtimes (Level 0 Native, Level 1 SLM, Level 2 ADK/LangGraph, Level 3 MS Agent Framework/CrewAI).
 type ArmRuntimeAdapterSPI interface {
 	// Init initializes the worker with its capability manifest.
 	Init(ctx context.Context, manifest *protocol.ArmManifest) error

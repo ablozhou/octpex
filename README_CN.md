@@ -1,4 +1,6 @@
-# Octpex
+<p align="center">
+  <img src="docs/imgs/logo-text.png" alt="Octpex" width="240">
+</p>
 
 <p align="center">
   <strong>仿生分布式认知拓扑与自我进化的端云协同智能体底座</strong><br>
@@ -342,7 +344,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | **LangGraph** | 全局编排层 / 腕足运行时 | 作为全局带环状态机驱动 Brain，或封装为复杂的单腕足子图。 |
 | **Google ADK** | 腕足运行时 | 快速将 Go/Python ADK 智能体包装为分布式 Octo-Arm 执行单元。 |
-| **AutoGen / Semantic Kernel** | 腕足运行时 | 挂载多智能体讨论辩论组或企业级语义插件节点。 |
+| **Microsoft Agent Framework** | 腕足运行时 | 挂载多智能体协同编排组或企业级语义连接器节点。 |
 | **CrewAI** | 腕足运行时 | 封装角色扮演团队，通过共享数据基质交换产物。 |
 | **Temporal** | 宏观编排持久化 | 为跨天级企业复杂工作流提供事件溯源与状态容灾。 |
 | **Model Context Protocol (MCP)** | 工具与协议交互层 | 原生一等公民支持外部工具与动态生成工具的标准化调用。 |
@@ -396,7 +398,7 @@ octpex version   # 查看当前内核版本与运行架构信息
    * etcd 基底神经环注册表，5 秒租约心跳，节点故障秒级感知并自动踢出。
    * 跨地域多集群联邦路由中枢（`pkg/ring/federation.go`），支持跨数据中心信封流转与权限单调衰减。
 3. **异构多框架生态与 Python SDK（`octpex-sdk`）：**
-   * 原生提供 **Google ADK**、**LangGraph**、**Microsoft AutoGen** 与 **CrewAI** 官方生产级适配包装器。
+   * 原生提供 **Google ADK**、**LangGraph**、**Microsoft Agent Framework** 与 **CrewAI** 官方生产级适配包装器。
    * 提供 `OctoArmDaemon`，支持将 Python 智能体作为常驻独立进程运行，通过 REST 接口与 Go 内核握手。
    * 包含开箱即用的四层异构多智能体同级接力实战示例（`examples/python_heterogeneous_mesh/`）。
    * 包含 5 腕足协同的博客检索、起草、多轮质检打回与共享卷发布实战示例（`examples/blog_publish_mesh/`）。

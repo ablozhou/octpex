@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"octpex/pkg/adapter"
-	docdistiller "octpex/pkg/arms/doc_distiller"
+	docdistiller "octpex/pkg/system_arms/doc_distiller"
+	"octpex/pkg/system_arms/generic"
 	"octpex/pkg/brain"
 	"octpex/pkg/bus"
 	"octpex/pkg/config"
@@ -76,79 +79,167 @@ func init() {
 	}
 
 	RegisterArmDriver("log_processor", logDriver)
+
+	// Generic driver: assembles any arm from arm.yaml + AGENT.md + SKILL.md + MCP servers + tools.
+	// New arms require zero Go code: declare capabilities, skills, and tools in arm.yaml
+	// and reference via driver: "generic" in configs/<profile>.yaml (or drop into arms/<id>/).
+	genericDriver := func(ctx context.Context, instanceID string, workload config.ArmWorkloadConfig, sub substrate.DataSubstrateSPI, ttl time.Duration, costs *telemetry.FinOpsCollector, slm *config.SLMProfileConfig) (*protocol.ArmManifest, bus.MessageHandler, error) {
+		return generic.NewGenericArm(ctx, generic.GenericArmConfig{
+			ArmID:        instanceID,
+			ManifestPath: workload.ManifestPath,
+			WorkloadCfg:  workload,
+			SLMProfile:   slm,
+			TTL:          ttl,
+		}, sub, costs)
+	}
+
+	RegisterArmDriver("generic", genericDriver)
+	RegisterArmDriver("slm-ganglion", genericDriver)
+	RegisterArmDriver("mcp-agent", genericDriver)
 }
 
-// MountConfiguredArms registers and mounts arms dynamically driven strictly by configuration.
+// MountConfiguredArms registers and mounts arms dynamically driven strictly by configuration
+// plus any user-uploaded generic arms discovered across configured arm_discovery.paths.
+// When arm_discovery.scan_interval_ms > 0, a background scanner periodically rescans all
+// configured paths and hot-mounts newly uploaded arms until ctx is cancelled.
 func MountConfiguredArms(ctx context.Context, cfg *config.Config, sub substrate.DataSubstrateSPI, busObj any, regObj any, costs *telemetry.FinOpsCollector, opts ...ArmMountOptions) error {
-	host, _ := os.Hostname()
-	pid := os.Getpid()
-	isDistributed := cfg.IsDistributed()
+	mounted := make(map[string]bool)
+	var mountedMu sync.Mutex
 
-	if cfg.Arms == nil || len(cfg.Arms) == 0 {
+	mountOnce := func() error {
+		mountedMu.Lock()
+		defer mountedMu.Unlock()
+
+		host, _ := os.Hostname()
+		pid := os.Getpid()
+		isDistributed := cfg.IsDistributed()
+
+		if cfg.ArmDiscovery.IsEnabled() {
+			paths := cfg.ArmDiscovery.Paths
+			if len(paths) == 0 {
+				paths = []string{"arms"}
+			}
+			for _, dir := range paths {
+				discoverWorkspaceArms(dir, cfg)
+			}
+		}
+
+		for armName, armWorkload := range cfg.Arms {
+			if mounted[armName] || !cfg.IsArmActive(armName) {
+				continue
+			}
+
+			instanceID := armName
+			if armWorkload.InstanceID != "" {
+				instanceID = armWorkload.InstanceID
+			} else if isDistributed {
+				instanceID = fmt.Sprintf("%s-%s-%d", armName, host, pid)
+			}
+
+			// Match registered driver by workload driver name or declared capability tags
+			var driver ArmDriver
+			if armWorkload.Driver != "" {
+				driver = armDrivers[armWorkload.Driver]
+			}
+			if driver == nil {
+				for _, tag := range armWorkload.CapabilityTags {
+					if d, ok := armDrivers[tag]; ok {
+						driver = d
+						break
+					}
+				}
+			}
+			if driver == nil {
+				// Workload without an in-tree native driver (e.g. external pod / remote microservice)
+				continue
+			}
+
+			// Resolve sidecar SLM configuration dynamically from catalog
+			slmProf, _ := cfg.ResolveSLMForArm(armName)
+
+			manifest, handler, err := driver(ctx, instanceID, armWorkload, sub, cfg.Substrate.DefaultTTL, costs, slmProf)
+			if err != nil {
+				return fmt.Errorf("failed to mount arm %s: %w", instanceID, err)
+			}
+
+			if err := subscribeAndRegister(ctx, busObj, regObj, manifest, handler); err != nil {
+				return err
+			}
+			mounted[armName] = true
+
+			// Heartbeat maintainer for local in-process registry
+			if localReg, ok := regObj.(*ring.CapabilityRegistry); ok {
+				registeredID := manifest.ArmID
+				go func() {
+					tick := time.NewTicker(cfg.Ring.HeartbeatTTL / 2)
+					defer tick.Stop()
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case <-tick.C:
+							_ = localReg.Heartbeat(registeredID, 0, "HEALTHY")
+						}
+					}
+				}()
+			}
+		}
 		return nil
 	}
 
-	for armName, armWorkload := range cfg.Arms {
-		if !cfg.IsArmActive(armName) {
-			continue
-		}
+	if err := mountOnce(); err != nil {
+		return err
+	}
 
-		instanceID := armName
-		if armWorkload.InstanceID != "" {
-			instanceID = armWorkload.InstanceID
-		} else if isDistributed {
-			instanceID = fmt.Sprintf("%s-%s-%d", armName, host, pid)
-		}
-
-		// Match registered driver by workload driver name or declared capability tags
-		var driver ArmDriver
-		if armWorkload.Driver != "" {
-			driver = armDrivers[armWorkload.Driver]
-		}
-		if driver == nil {
-			for _, tag := range armWorkload.CapabilityTags {
-				if d, ok := armDrivers[tag]; ok {
-					driver = d
-					break
+	if cfg.ArmDiscovery.IsEnabled() && cfg.ArmDiscovery.ScanIntervalMs > 0 {
+		interval := time.Duration(cfg.ArmDiscovery.ScanIntervalMs) * time.Millisecond
+		go func() {
+			tick := time.NewTicker(interval)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+					_ = mountOnce()
 				}
 			}
-		}
-		if driver == nil {
-			// Workload without an in-tree native driver (e.g. external pod / remote microservice)
-			continue
-		}
-
-		// Resolve sidecar SLM configuration dynamically from catalog
-		slmProf, _ := cfg.ResolveSLMForArm(armName)
-
-		manifest, handler, err := driver(ctx, instanceID, armWorkload, sub, cfg.Substrate.DefaultTTL, costs, slmProf)
-		if err != nil {
-			return fmt.Errorf("failed to mount arm %s: %w", instanceID, err)
-		}
-
-		if err := subscribeAndRegister(ctx, busObj, regObj, manifest, handler); err != nil {
-			return err
-		}
-
-		// Heartbeat maintainer for local in-process registry
-		if localReg, ok := regObj.(*ring.CapabilityRegistry); ok {
-			registeredID := manifest.ArmID
-			go func() {
-				tick := time.NewTicker(cfg.Ring.HeartbeatTTL / 2)
-				defer tick.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-tick.C:
-						_ = localReg.Heartbeat(registeredID, 0, "HEALTHY")
-					}
-				}
-			}()
-		}
+		}()
 	}
 
 	return nil
+}
+
+// discoverWorkspaceArms scans rootDir (e.g. "arms") for <arm-id>/arm.yaml manifests
+// and injects undeclared generic arm workloads into cfg.Arms.
+func discoverWorkspaceArms(rootDir string, cfg *config.Config) {
+	entries, err := os.ReadDir(rootDir)
+	if err != nil {
+		return
+	}
+	if cfg.Arms == nil {
+		cfg.Arms = make(map[string]config.ArmWorkloadConfig)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		armName := entry.Name()
+		if _, exists := cfg.Arms[armName]; exists {
+			continue
+		}
+		for _, cand := range []string{"arm.yaml", "arm.yml", "arm.json"} {
+			manifestPath := filepath.Join(rootDir, armName, cand)
+			if _, statErr := os.Stat(manifestPath); statErr == nil {
+				cfg.Arms[armName] = config.ArmWorkloadConfig{
+					Driver:       "generic",
+					ManifestPath: manifestPath,
+					Replicas:     1,
+				}
+				break
+			}
+		}
+	}
 }
 
 func hasAnyTag(tags []string, targets ...string) bool {
