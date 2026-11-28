@@ -141,6 +141,24 @@ Octpex provides production-ready deployment configurations in `deploy/`:
   * Arm workloads (`arms`) support assigning specialized SLM sidecars (e.g. `qwen2.5-coder-1.5b`), automatically falling back to global `default_slm` (`qwen2.5-1.5b`) when omitted;
   * Standalone demonstration manifest: `kubectl apply -f deploy/k8s/arm-sidecar-demo.yaml`, rendering dual-container Pods with `< 5ms` Localhost loopback inference.
 
+### 1.5 Edge Arms Single-Tier Master Switch (arms_manager Control Plane)
+
+Octpex adopts a single-tier centralized activation switch, strictly decoupling lifecycle activation from workload technical specifications:
+
+1. **Unified Top-Level Activation Switch (`arms_manager`)**
+   - Declared at the root of the configuration file as the authoritative single source of truth for arm lifecycle:
+     ```yaml
+     arms_manager:
+       - arm-doc-distiller: true
+       - arm-log-processor: false
+     ```
+   - **Whitelist Semantics**: When `arms_manager` lists switches, **any arm not explicitly declared defaults to disabled (`false`)**.
+   - **Pass-Through Default**: If `arms_manager` is omitted entirely (e.g. during quick local prototyping), all declared arms default to active.
+
+2. **Decoupled Workload Technical Specifications (`arms`)**
+   - Declared under the `arms:` dictionary, focusing purely on execution specifications (`driver`, `manifest_path`, `replicas`, `slm_profile`, `hardware_tier`, `worker_image`, `capability_tags`).
+   - **No Redundant Switches**: Workloads inside `arms:` do not require redundant `enabled: true/false` flags, nor do operators need to hack `replicas: 0` to disable an arm. Activation is governed authoritatively by `arms_manager`.
+
 ---
 
 ## 2. Walkthrough of Runnable Production Examples
@@ -202,13 +220,35 @@ Octpex includes a built-in FinOps telemetry engine (`pkg/telemetry/finops.go`):
 
 ## 4. Verify the default worker
 
+### 4.1 Verify the Resident Document Distiller Arm
+
+`octpex run` automatically mounts the resident `arm-doc-distiller` (declaring `analyze-document`, `extract-action-items`, and `distill-document`):
+
 ```sh
 go run ./cmd/octpex run -profile=local -port=8080
 ```
 
 ```sh
+# Verify full directory documentation analysis (defaults to scanning docs/)
 curl -s http://localhost:8080/api/v1/dispatch -H 'Content-Type: application/json' \
-  -d '{"target_capability":"distill-telemetry","session_id":"demo","envelope_id":"e1","trace_id":"t1","parameters":{"log":"WARN retry\nWARN retry"}}'
+  -d '{"target_capability":"analyze-document","session_id":"demo","envelope_id":"e1","trace_id":"t1","parameters":{"directory":"docs"}}'
+
+# Verify targeted single-file action item extraction
+curl -s http://localhost:8080/api/v1/dispatch -H 'Content-Type: application/json' \
+  -d '{"target_capability":"extract-action-items","session_id":"demo","envelope_id":"e2","trace_id":"t2","parameters":{"path":"docs/PRD.md"}}'
 ```
 
-Expect `SUCCESS`, one `WARN retry` line, a version-1 artifact and the worker ID. Omitting the log returns `ESCALATED` and an arbitration decision. FinOps and SSE are local to each process.
+Expect `SUCCESS`, an executive summary (`[Executive Summary & Key Takeaways]`), file-tagged deliverables (`[Extracted Action Items & Deliverables]`), a version-1 CAS artifact reference, and the worker node ID.
+
+### 4.2 Verify the Optional Log Processor Arm
+
+To enable streaming log processing and deduplication (formerly `distill-telemetry`), pass `-log-worker` to mount the optional `arm-log-processor` (declaring `process-logs`):
+
+```sh
+go run ./cmd/octpex run -profile=local -port=8080 -log-worker
+
+curl -s http://localhost:8080/api/v1/dispatch -H 'Content-Type: application/json' \
+  -d '{"target_capability":"process-logs","session_id":"demo","envelope_id":"e3","trace_id":"t3","parameters":{"log":"WARN retry\nWARN retry"}}'
+```
+
+Expect `SUCCESS`, one deduplicated `WARN retry` line, a version-1 artifact, and the worker ID. Omitting the log returns `ESCALATED` and an arbitration decision. FinOps and SSE are local to each process.

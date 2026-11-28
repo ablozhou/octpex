@@ -56,8 +56,49 @@ make run
 
 > [!TIP]
 > Open **`http://localhost:8080`** in your browser to inspect the real-time topology dashboard, active arm nodes, and live FinOps metrics.
+> The runtime automatically mounts the resident **Document Intelligence & Action Item Distiller arm (`arm-doc-distiller`)** by default, allowing immediate out-of-the-box document analysis without starting external workers.
 
-### Step 2: Start Weather MCP Arm Worker (Port 8081)
+### Step 2: Experience the Resident Arm (Document Distillation & Action Item Extraction)
+
+`octpex run` mounts the resident `arm-doc-distiller` by default, declaring capabilities: `analyze-document`, `extract-action-items`, and `distill-document`.
+
+#### 1. Input Parameter Modalities:
+* **`uri` (CAS Substrate Pointer)**: Targets a `sub://` shared substrate reference pointer for zero-copy distributed analysis.
+* **`directory` (Directory Analysis, defaults to `./docs`)**: Recursively scans directory documents (gateway automatically normalizes relative paths).
+* **`path` (Single File Analysis)**: Targets a specific local document file (e.g. `docs/PRD.md` or `README.md`).
+* **`url` (Online Document Ingestion)**: Ingests and distills remote HTTP/HTTPS documents.
+* **`text` / `content` (Direct Text Buffer)**: Processes arbitrary text input, meeting notes, or PRD drafts directly.
+> For detailed path URI specifications and CAS zero-copy rules, see the [Developer Guide (Section 2.2.1)](docs/developer_guide.md#221-task-path-uri--relative-path-resolution-specification).
+
+#### 2. Quick Execution:
+In the web dashboard at **`http://localhost:8080`**, click the `Analyze Docs (docs/)` or `Action Items (PRD.md)` dialogue chips, or dispatch via REST API:
+
+```bash
+# Analyze docs/ directory specifications and compile action items
+curl -X POST http://localhost:8080/api/v1/dispatch \
+  -H "Content-Type: application/json" \
+  -d '{
+    "target_capability": "analyze-document",
+    "parameters": {
+      "directory": "docs"
+    }
+  }'
+
+# Extract action items from a specific document
+curl -X POST http://localhost:8080/api/v1/dispatch \
+  -H "Content-Type: application/json" \
+  -d '{
+    "target_capability": "extract-action-items",
+    "parameters": {
+      "path": "docs/PRD.md"
+    }
+  }'
+```
+
+> [!NOTE]
+> **Optional Log Processing Arm**: Log stream processing and deduplication (formerly `distill-telemetry`) has been renamed to `process-logs` (`arm-log-processor`). To maintain minimal production footprints, it is configured as a non-resident worker and can be mounted on demand via `octpex run -log-worker`.
+
+### Step 3: Start Weather MCP Arm Worker (Optional External Arm, Port 8081)
 
 In another terminal, launch the weather arm worker declared by `arm.yaml`:
 
@@ -68,7 +109,7 @@ python examples/weather_mcp_arm/server.py 8081
 > [!NOTE]
 > Upon startup, the arm's background daemon automatically executes **autonomous self-registration** with the central Brain (`http://127.0.0.1:8080/api/v1/register`) and sends heartbeats every 5 seconds. Refreshing `http://localhost:8080` instantly reveals the active `arm-weather-mcp` card under **3. OCTO-ARMS MESH**.
 
-### Step 3: Experience Biomimetic Task Dispatches & Dialogue
+### Step 4: Experience Biomimetic Task Dispatches & Dialogue
 
 #### Method A: Interactive Web Dialogue (Recommended)
 Open **`http://localhost:8080`** in your browser. In the **Interactive Biomimetic Dialogue** panel at the top:

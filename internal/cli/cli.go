@@ -5,7 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"octpex/pkg/adapter"
-
+	"octpex/pkg/brain"
 	"octpex/pkg/bus"
 	"octpex/pkg/config"
 	"octpex/pkg/driver"
@@ -20,6 +20,7 @@ import (
 
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
@@ -67,22 +68,25 @@ func printVersion() {
 func printHelp() {
 	fmt.Println("Usage: octpex <command> [options]")
 	fmt.Println("\nCommands:")
-	fmt.Println("  run       Boot the biomimetic nervous daemon (default)")
-	fmt.Println("  eval      Execute automated kernel self-diagnostics & verification")
-	fmt.Println("  bench     Execute high-throughput performance & latency stress benchmarks")
-	fmt.Println("  finops    Display FinOps cost reduction & token ROI audit report")
-	fmt.Println("  version   Display version and architecture information")
+	fmt.Println("  run          Boot the biomimetic nervous daemon (default)")
+	fmt.Println("  eval         Execute automated kernel self-diagnostics & verification")
+	fmt.Println("  bench        Execute high-throughput performance & latency stress benchmarks")
+	fmt.Println("  finops       Display FinOps cost reduction & token ROI audit report")
+	fmt.Println("  version      Display version and architecture information")
 	fmt.Println("\nFlags for 'run':")
-	fmt.Println("  -profile  'local' (single-node) or 'cluster' (distributed NATS/Redis/etcd)")
-	fmt.Println("  -config   Path to YAML configuration file (e.g. configs/local.yaml)")
-	fmt.Println("  -port     HTTP REST and web dashboard port (default: 8080, set 0 to disable)")
+	fmt.Println("  -profile     'local' (single-node) or 'cluster' (distributed NATS/Redis/etcd)")
+	fmt.Println("  -config      Path to YAML configuration file (e.g. configs/local.yaml)")
+	fmt.Println("  -port        HTTP REST and web dashboard port (default: 8080, set 0 to disable)")
+	fmt.Println("  -worker      Mount resident document distiller & action extraction worker (default: true)")
+	fmt.Println("  -log-worker  Mount optional log processing worker (default: false)")
 }
 
 func runDaemon(connect ClusterDialer) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	profile := fs.String("profile", "local", "Deployment profile: 'local' or 'cluster'")
 	configFile := fs.String("config", "", "Path to YAML configuration file")
-	mountWorker := fs.Bool("worker", true, "Mount the built-in telemetry worker")
+	mountWorker := fs.Bool("worker", true, "Mount the resident document distiller & action item worker")
+	mountLogWorker := fs.Bool("log-worker", false, "Mount the optional non-resident log processing worker")
 	httpPort := fs.Int("port", 8080, "HTTP dashboard port (0 disables)")
 
 	args := os.Args[1:]
@@ -108,13 +112,25 @@ func runDaemon(connect ClusterDialer) error {
 			return fmt.Errorf("profile flag conflicts with configuration profile %q", cfg.Profile)
 		}
 	} else {
-		switch *profile {
-		case "local":
-			cfg = config.DefaultLocalConfig()
-		case "cluster":
-			cfg = config.DefaultClusterConfig()
-		default:
-			return fmt.Errorf("unknown profile %q", *profile)
+		// When -config is not explicitly specified, discover candidate config files
+		candidates := []string{
+			filepath.Join("configs", fmt.Sprintf("%s.yaml", *profile)),
+			filepath.Join("configs", fmt.Sprintf("%s.yml", *profile)),
+			fmt.Sprintf("%s.yaml", *profile),
+		}
+		var loaded bool
+		for _, cand := range candidates {
+			if _, statErr := os.Stat(cand); statErr == nil {
+				cfg, err = config.LoadConfig(cand)
+				if err != nil {
+					return fmt.Errorf("failed to load configuration %s: %w", cand, err)
+				}
+				loaded = true
+				break
+			}
+		}
+		if !loaded {
+			return fmt.Errorf("configuration file not specified: please provide -config <path> or place %s.yaml in configs/", *profile)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -122,32 +138,43 @@ func runDaemon(connect ClusterDialer) error {
 	var sub substrate.DataSubstrateSPI
 	var transport server.Publisher
 	var topology server.Topology
-	var armID = "arm-telemetry-01"
 	collector := telemetry.NewFinOpsCollector(telemetry.DefaultPricingRates())
-	if cfg.Profile == "cluster" {
+
+	// Override configured arm enablement if CLI flags were explicitly passed
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "worker" {
+			for name, arm := range cfg.Arms {
+				for _, tag := range arm.CapabilityTags {
+					if tag == "analyze-document" || tag == "distill-document" {
+						arm.Enabled = mountWorker
+						cfg.Arms[name] = arm
+						break
+					}
+				}
+			}
+		}
+		if f.Name == "log-worker" {
+			for name, arm := range cfg.Arms {
+				for _, tag := range arm.CapabilityTags {
+					if tag == "process-logs" || tag == "distill-telemetry" {
+						arm.Enabled = mountLogWorker
+						cfg.Arms[name] = arm
+						break
+					}
+				}
+			}
+		}
+	})
+
+	if cfg.IsDistributed() {
 		ds, err := connect(ctx, cfg)
 		if err != nil {
 			return err
 		}
 		defer ds.Close()
 		sub, transport, topology = ds.Substrate, ds.Bus, ds.Registry
-		host, err := os.Hostname()
-		if err != nil {
+		if err := MountConfiguredArms(ctx, cfg, sub, ds.Bus, ds.Registry, collector); err != nil {
 			return err
-		}
-		armID = fmt.Sprintf("%s-%s-%d", armID, host, os.Getpid())
-		if *mountWorker {
-			manifest, handler, err := telemetryWorker(ctx, armID, sub, cfg.Substrate.DefaultTTL, collector)
-			if err != nil {
-				return err
-			}
-			if err = ds.Bus.Subscribe("distill-telemetry", handler); err != nil {
-				return err
-			}
-			if err = ds.Registry.RegisterArm(ctx, manifest); err != nil {
-				return err
-			}
-			defer ds.Registry.UnregisterArm(ctx, armID)
 		}
 	} else {
 		sub = substrate.NewInMemorySubstrate()
@@ -155,27 +182,8 @@ func runDaemon(connect ClusterDialer) error {
 		defer local.Close()
 		registry := ring.NewCapabilityRegistry(cfg.Ring.HeartbeatTTL)
 		transport, topology = local, registry
-		if *mountWorker {
-			manifest, handler, err := telemetryWorker(ctx, armID, sub, cfg.Substrate.DefaultTTL, collector)
-			if err != nil {
-				return err
-			}
-			if err = registry.RegisterArm(manifest); err != nil {
-				return err
-			}
-			local.Subscribe("distill-telemetry", handler)
-			go func() {
-				tick := time.NewTicker(cfg.Ring.HeartbeatTTL / 2)
-				defer tick.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-tick.C:
-						_ = registry.Heartbeat(armID, 0, "HEALTHY")
-					}
-				}
-			}()
+		if err := MountConfiguredArms(ctx, cfg, sub, local, registry, collector); err != nil {
+			return err
 		}
 	}
 	var httpSrv *server.HTTPServer
@@ -184,12 +192,33 @@ func runDaemon(connect ClusterDialer) error {
 		if err != nil {
 			return err
 		}
-		httpSrv = server.NewHTTPServer(server.ServerConfig{Port: *httpPort, TLS: tlsCfg}, transport, topology, sub, collector)
+		srvCfg := server.ServerConfig{
+			Port:                      *httpPort,
+			TLS:                       tlsCfg,
+			DefaultFallbackCapability: cfg.Brain.DefaultFallbackCapability,
+		}
+		httpSrv = server.NewHTTPServer(srvCfg, transport, topology, sub, collector)
+
+		// Inject frontier LLM client into Central Brain if configured
+		if cfg.Brain.FrontierBaseURL != "" && cfg.Brain.FrontierModel != "" {
+			apiKey := ""
+			if cfg.Brain.FrontierAPIKeyEnv != "" {
+				apiKey = os.Getenv(cfg.Brain.FrontierAPIKeyEnv)
+			}
+			frontierClient := brain.NewFrontierClient(brain.FrontierClientConfig{
+				BaseURL: cfg.Brain.FrontierBaseURL,
+				Model:   cfg.Brain.FrontierModel,
+				APIKey:  apiKey,
+				Timeout: 15 * time.Second,
+			})
+			httpSrv.SetFrontierClient(frontierClient)
+		}
+
 		if err := httpSrv.Start(); err != nil {
 			return err
 		}
 	}
-	fmt.Printf("Octpex %s ready (profile=%s, arm=%s, port=%d)\\n", version, cfg.Profile, armID, *httpPort)
+	fmt.Printf("Octpex %s ready (profile=%s, port=%d)\n", version, cfg.Profile, *httpPort)
 	sigChan := make(chan os.Signal, 1)
 	defer signal.Stop(sigChan)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)

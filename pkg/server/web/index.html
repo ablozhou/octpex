@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Octpex - Biomimetic Agent Nervous System Dashboard</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card-bg: #161b22;
+      --border: #30363d;
+      --text: #c9d1d9;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --purple: #bc8cff;
+      --orange: #f0883e;
+      --btn-blue: #238636;
+      --btn-hover: #2ea043;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    body { background-color: var(--bg); color: var(--text); padding: 24px; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px; }
+    h1 { font-size: 20px; font-weight: 600; color: #fff; display: flex; align-items: center; gap: 8px; }
+    .badge { background: #238636; color: #fff; font-size: 11px; padding: 2px 8px; border-radius: 12px; font-weight: bold; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+    .card-title { font-size: 13px; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; }
+    .card-value { font-size: 24px; font-weight: 700; color: #fff; }
+    .card-sub { font-size: 12px; color: var(--green); margin-top: 4px; }
+    
+    .topology { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 24px; margin-bottom: 24px; }
+    .tier-title { font-size: 14px; font-weight: 600; color: var(--accent); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .box { border: 1px solid var(--border); border-radius: 6px; padding: 12px; margin-bottom: 16px; background: #0d1117; }
+    .arms-container { display: flex; gap: 16px; overflow-x: auto; padding-top: 8px; }
+    .arm-card { flex: 1; min-width: 280px; border: 1px solid var(--border); border-radius: 6px; padding: 14px; background: #161b22; display: flex; flex-direction: column; gap: 8px; }
+    .arm-header { display: flex; justify-content: space-between; align-items: center; }
+    .arm-name { font-weight: 600; color: #fff; font-size: 14px; }
+    .arm-status { font-size: 11px; color: var(--green); font-weight: 600; display: flex; align-items: center; gap: 4px; }
+    .arm-status::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+    .arm-role { font-size: 12px; color: #8b949e; }
+    .arm-endpoint { font-size: 11px; color: var(--purple); font-family: monospace; }
+    .tags { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+    .tag { font-size: 11px; background: #21262d; border: 1px solid var(--border); padding: 2px 8px; border-radius: 4px; color: var(--accent); font-family: monospace; }
+    .empty-arms { color: #8b949e; font-size: 13px; font-style: italic; padding: 16px; border: 1px dashed var(--border); border-radius: 6px; width: 100%; text-align: center; }
+
+    /* Biomimetic Dialogue Panel */
+    .chat-panel { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 24px; }
+    .chat-history { background: #0d1117; border: 1px solid var(--border); border-radius: 6px; height: 320px; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .msg { max-width: 85%; padding: 10px 14px; border-radius: 8px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+    .msg-user { align-self: flex-end; background: #1f6feb; color: #fff; border-bottom-right-radius: 2px; }
+    .msg-assistant { align-self: flex-start; background: #21262d; border: 1px solid var(--border); color: #c9d1d9; border-bottom-left-radius: 2px; }
+    .msg-meta { font-size: 11px; color: #8b949e; margin-top: 4px; }
+    .chat-chips { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    .chip { background: #21262d; border: 1px solid var(--border); color: #8b949e; font-size: 12px; padding: 4px 10px; border-radius: 14px; cursor: pointer; transition: all 0.2s; }
+    .chip:hover { color: #fff; border-color: var(--accent); background: #30363d; }
+    .chat-input-bar { display: flex; gap: 8px; margin-top: 12px; }
+    input[type="text"] { flex: 1; background: #0d1117; border: 1px solid var(--border); color: #fff; padding: 10px 14px; border-radius: 6px; font-size: 13px; outline: none; }
+    input[type="text"]:focus { border-color: var(--accent); }
+    button { background: var(--btn-blue); border: none; color: #fff; padding: 10px 20px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; transition: background 0.2s; }
+    button:hover { background: var(--btn-hover); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    .dispatch-box { display: flex; gap: 8px; margin-top: 16px; }
+    #output { margin-top: 12px; font-family: monospace; font-size: 12px; color: var(--accent); white-space: pre-wrap; background: #0d1117; padding: 12px; border-radius: 6px; border: 1px solid var(--border); display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Octpex Biomimetic Agent Nervous System <span class="badge">LIVE KERNEL</span></h1>
+    <div style="font-size: 13px; color: #8b949e;">Multi-Tier Autonomous Runtime Topology</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="card-title">Edge Decoupling Ratio</div>
+      <div class="card-value" id="val-decoupling">0%</div>
+      <div class="card-sub">Share of completed and escalated tasks</div>
+    </div>
+    <div class="card">
+      <div class="card-title">Estimated Cloud Tokens Saved</div>
+      <div class="card-value" id="val-tokens">0</div>
+      <div class="card-sub">vs. Commercial Frontier Baseline</div>
+    </div>
+    <div class="card">
+      <div class="card-title">Estimated Cost Savings</div>
+      <div class="card-value" id="val-cost">$0.00 USD</div>
+      <div class="card-sub">Estimated against 1,500 cloud tokens per resolved task</div>
+    </div>
+    <div class="card">
+      <div class="card-title">Active Octo-Arms</div>
+      <div class="card-value" id="val-arms">0</div>
+      <div class="card-sub">Workers with a current heartbeat</div>
+    </div>
+  </div>
+
+  <!-- Biomimetic Dialogue Panel (Chat Box) -->
+  <div class="chat-panel">
+    <div class="tier-title" style="display: flex; justify-content: space-between; align-items: center;">
+      <span>Interactive Biomimetic Dialogue / Task Delegation</span>
+      <span style="font-size: 12px; color: #8b949e; text-transform: none; font-weight: normal;">Route: POST /api/v1/chat</span>
+    </div>
+    <div class="chat-history" id="chat-history">
+      <div class="msg msg-assistant">
+        Hello, I am Octpex Distributed Agent.
+        <div class="msg-meta">System Ready • Central Brain Listening</div>
+      </div>
+    </div>
+    <div class="chat-chips">
+      <span class="chip" onclick="fillAndSend('Analyze project documents in docs directory')">Analyze Docs (docs/)</span>
+      <span class="chip" onclick="fillAndSend('Analyze document docs/PRD.md and extract action items')">Action Items (PRD.md)</span>
+      <span class="chip" onclick="fillAndSend('Weather in Beijing')">Beijing Temperature</span>
+      <span class="chip" onclick="fillAndSend('Weather in Tokyo in dual unit')">Tokyo Weather (Dual)</span>
+      <span class="chip" onclick="fillAndSend('Process logs: 2026-11-21 INFO [Order] Init\n2026-11-21 ERROR [Pay] Timeout')">Process Logs (Log Processing)</span>
+    </div>
+    <div class="chat-input-bar">
+      <input type="text" id="chat-input" placeholder="Enter natural language command (e.g. 'Analyze docs/PRD.md', 'Weather in Beijing', or 'Process logs')..." onkeydown="if(event.key==='Enter') sendChatMessage()">
+      <button id="chat-send-btn" onclick="sendChatMessage()">Send</button>
+    </div>
+  </div>
+
+  <div class="topology">
+    <div class="tier-title">1. OCTO-BRAIN (Central Frontier Reasoning & Global Orchestrator)</div>
+    <div class="box">
+      <div style="font-size: 13px;"><strong>Frontier Model:</strong> OpenAI/Gemini/Claude REST Provider | <strong>Arbitration:</strong> Dynamic MCP Synthesizer & HITL Ready</div>
+    </div>
+
+    <div class="tier-title">2. BASAL NERVE RING (Shared Data Substrate & Tool Registry)</div>
+    <div class="box">
+      <div style="font-size: 13px;"><strong>Data Substrate:</strong> sub:// (Atomic CAS Versioning) | <strong>Dynamic Tool Box:</strong> AbloEx Pre-Admission AST Scanned</div>
+    </div>
+
+    <div class="tier-title">3. OCTO-ARMS MESH (Horizontal Tentacles & Edge Ganglia)</div>
+    <div class="arms-container" id="arms-mesh">
+      <div class="empty-arms">Discovering registered arms...</div>
+    </div>
+
+    <div style="margin-top: 24px;">
+      <div class="tier-title">Dispatch Raw Envelope to Nervous Bus</div>
+      <div class="dispatch-box">
+        <input type="text" id="target-cap" value="get_current_temperature" placeholder="Target Capability (e.g. get_current_temperature)">
+        <button onclick="dispatchTask()">Dispatch Raw Envelope</button>
+      </div>
+      <div id="output"></div>
+    </div>
+
+    <div style="margin-top: 24px;">
+      <div class="tier-title" style="display: flex; justify-content: space-between; align-items: center;">
+        <span>Live Nervous Pulse Stream (SSE: /api/v1/events)</span>
+        <span style="font-size: 11px; color: var(--green); text-transform: none; font-weight: normal;">SSE STREAM</span>
+      </div>
+      <div id="event-feed" style="background: #0d1117; border: 1px solid var(--border); border-radius: 6px; padding: 12px; height: 160px; overflow-y: auto; font-family: monospace; font-size: 11px; display: flex; flex-direction: column; gap: 4px;">
+        <div style="color: #8b949e;">[System] Listening for real-time nervous envelope pulses...</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // 1. Real-time Server-Sent Events (SSE) Listener
+    try {
+      const evtSource = new EventSource('/api/v1/events');
+      evtSource.onmessage = function(e) {
+        try {
+          const data = JSON.parse(e.data);
+          const feed = document.getElementById('event-feed');
+          if (feed) {
+            const line = document.createElement('div');
+            const timeStr = new Date(data.timestamp || Date.now()).toLocaleTimeString();
+            line.textContent = '[' + timeStr + '] ' + (data.type || 'PULSE') + ' ' + (data.details || '');
+            feed.prepend(line);
+            if (feed.childNodes.length > 50) {
+              feed.removeChild(feed.lastChild);
+            }
+          }
+        } catch (err) {}
+      };
+    } catch (e) {
+      console.log('SSE connection error', e);
+    }
+
+    // 2. Topology and FinOps Polling
+    async function refreshStats() {
+      try {
+        const topoRes = await fetch('/api/v1/topology');
+        const topo = await topoRes.json();
+        document.getElementById('val-arms').innerText = topo.arm_count ?? 0;
+
+        const mesh = document.getElementById('arms-mesh');
+        if (!topo.active_arms || topo.active_arms.length === 0) {
+          mesh.innerHTML = '<div class="empty-arms">No external arms registered. Run <code>python examples/weather_mcp_arm/server.py 8081</code> in a terminal to register.</div>';
+        } else {
+          mesh.replaceChildren(...topo.active_arms.map(arm => {
+            const card = document.createElement('div');
+            card.className = 'arm-card';
+            
+            const header = document.createElement('div');
+            header.className = 'arm-header';
+            header.innerHTML = '<span class="arm-name">' + (arm.arm_id || 'Unknown Arm') + '</span><span class="arm-status">' + (arm.telemetry && arm.telemetry.status ? arm.telemetry.status : 'HEALTHY') + '</span>';
+            
+            const role = document.createElement('div');
+            role.className = 'arm-role';
+            role.innerText = arm.role_name || 'Edge Ganglion Worker';
+
+            const ep = document.createElement('div');
+            ep.className = 'arm-endpoint';
+            ep.innerText = 'Endpoint: ' + (arm.endpoint || 'Internal Bus');
+
+            const tags = document.createElement('div');
+            tags.className = 'tags';
+            (arm.capability_tags || []).forEach(t => {
+              const tag = document.createElement('span');
+              tag.className = 'tag';
+              tag.innerText = t;
+              tags.appendChild(tag);
+            });
+
+            if (arm.skills && arm.skills.length > 0) {
+              arm.skills.forEach(sk => {
+                const sTag = document.createElement('span');
+                sTag.className = 'tag';
+                sTag.style.borderColor = 'var(--purple)';
+                sTag.style.color = 'var(--purple)';
+                sTag.innerText = 'skill: ' + (sk.name || sk.id);
+                tags.appendChild(sTag);
+              });
+            }
+
+            card.appendChild(header);
+            card.appendChild(role);
+            card.appendChild(ep);
+            card.appendChild(tags);
+            return card;
+          }));
+        }
+
+        const finRes = await fetch('/api/v1/finops');
+        const fin = await finRes.json();
+        if (typeof fin.total_tasks === "number") {
+          document.getElementById('val-decoupling').innerText = (fin.edge_decoupling_ratio * 100).toFixed(1) + '%';
+          document.getElementById('val-tokens').innerText = (fin.estimated_tokens_saved || 0).toLocaleString();
+          document.getElementById('val-cost').innerText = '$' + (fin.estimated_cost_saved_usd || 0).toFixed(2) + ' USD';
+        }
+      } catch (e) {
+        console.log('Poll error', e);
+      }
+    }
+    refreshStats();
+    setInterval(refreshStats, 3000);
+
+    // 3. Interactive Dialogue (Chat) handler
+    function fillAndSend(text) {
+      document.getElementById('chat-input').value = text;
+      sendChatMessage();
+    }
+
+    async function sendChatMessage() {
+      const input = document.getElementById('chat-input');
+      const text = input.value.trim();
+      if (!text) return;
+
+      const history = document.getElementById('chat-history');
+      const sendBtn = document.getElementById('chat-send-btn');
+
+      // Append user bubble
+      const userMsg = document.createElement('div');
+      userMsg.className = 'msg msg-user';
+      userMsg.textContent = text;
+      history.appendChild(userMsg);
+      input.value = '';
+      sendBtn.disabled = true;
+      sendBtn.innerText = 'Executing...';
+      history.scrollTop = history.scrollHeight;
+
+      // Append temporary loading assistant bubble
+      const assistantMsg = document.createElement('div');
+      assistantMsg.className = 'msg msg-assistant';
+      assistantMsg.innerHTML = '<span style="color:#8b949e;">Task dispatching over nervous bus and executing on arm...</span>';
+      history.appendChild(assistantMsg);
+      history.scrollTop = history.scrollHeight;
+
+      try {
+        const res = await fetch('/api/v1/chat', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ message: text })
+        });
+        const data = await res.json();
+        const reply = data.reply || (data.step_result ? data.step_result.output_message : JSON.stringify(data));
+        const meta = data.dispatched_capability ? ('Dispatched to: ' + data.dispatched_capability + ' (Envelope: ' + (data.envelope_id || '') + ')') : '';
+
+        assistantMsg.innerHTML = reply.replace(/\n/g, '<br>') + (meta ? '<div class="msg-meta">' + meta + '</div>' : '');
+      } catch (err) {
+        assistantMsg.innerHTML = '<span style="color:#f85149;">Request failed: ' + err + '</span>';
+      } finally {
+        sendBtn.disabled = false;
+        sendBtn.innerText = 'Send';
+        history.scrollTop = history.scrollHeight;
+      }
+    }
+
+    // 4. Raw Envelope Dispatcher
+    async function dispatchTask() {
+      const cap = document.getElementById('target-cap').value;
+      const out = document.getElementById('output');
+      out.style.display = 'block';
+      out.innerText = 'Dispatching envelope to ' + cap + '...';
+
+      try {
+        const res = await fetch('/api/v1/dispatch', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            plane: 'VERTICAL',
+            target_capability: cap,
+            parameters: { loc: 'Beijing', unit: 'c', log: 'INFO ready\nWARN queue delay' }
+          })
+        });
+        const data = await res.json();
+        out.innerText = JSON.stringify(data, null, 2);
+      } catch (err) {
+        out.innerText = 'Dispatch failed: ' + err;
+      }
+    }
+  </script>
+</body>
+</html>

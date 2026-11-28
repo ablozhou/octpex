@@ -56,9 +56,9 @@ In a distributed agent fabric, developers often inquire how arms discover assign
 ### 2.1 Task Perception & Precision Routing (Capability Contract)
 Octo-Arms and the central orchestrator are strictly decoupled via standard contracts:
 1. **Capability Contract (`TargetCapability`)**:
-   Every incoming `NervousEnvelope` declares its required capability (e.g., `distill-telemetry`, `blog-writer`). The NATS JetStream bus broadcasts or load-balances across consumer groups matching the subject `octpex.lateral.<capability>`.
+   Every incoming `NervousEnvelope` declares its required capability (e.g., `analyze-document`, `process-logs`, `blog-writer`). The NATS JetStream bus broadcasts or load-balances across consumer groups matching the subject `octpex.lateral.<capability>`.
 2. **Capability Self-Registration (`ArmManifest`)**:
-   Upon startup, each arm declares its supported `capability_tags` (e.g. `["distill-telemetry"]`) in its `ArmManifest` and self-registers with the etcd basal nerve ring.
+   Upon startup, each arm declares its supported `capability_tags` (e.g. `["analyze-document", "extract-action-items"]`) in its `ArmManifest` and self-registers with the etcd basal nerve ring.
 3. **Internal Arm Handler Dispatch**:
    The arm adapter maintains an in-memory `handlers map[string]HandlerFunc`. Envelopes are routed to matching handlers in microseconds. Unhandled capabilities trigger a safe escalation (`ESCALATED`) back to the central cortex.
 
@@ -69,6 +69,30 @@ Octo-Arms and the central orchestrator are strictly decoupled via standard contr
    When parameters are omitted, arms fall back to high-throughput built-in algorithms (e.g. streaming line-level hash deduplication, achieving sub-millisecond response with 0 cloud tokens).
 3. **Pass-by-Reference Data Transfer (`SubstrateRefs`)**:
    Voluminous logs and comprehensive draft outlines are never packed into envelopes. Instead, they are persisted into the shared substrate (Redis CAS / S3), with envelopes carrying lightweight `sub://` URI references.
+
+### 2.2.1 Task Path URI & Relative Path Resolution Specification
+In distributed heterogeneous multi-node deployments, target files, directories, remote endpoints, and shared artifacts are subject to container and pod filesystem isolation. To guarantee deterministic behavior across single-node (`local`) and distributed clusters (`cluster`/`k8s`), Octpex enforces standard path and URI conventions:
+
+1. **Distributed CAS Substrate URI (`sub://`)**:
+   * **URI Schema**: `sub://<session_id>/<scope>/<artifact_id>` (e.g. `sub://sess-001/doc-analysis/report.json`).
+   * **Semantics**: Content-Addressable Storage (CAS) reference pointer backed by `DataSubstrateSPI` (Redis CAS or In-Memory Substrate).
+   * **Target Scenario**: Distributed cross-node coordination. Large documents, code trees, or raw logs are written to the CAS substrate with leases, allowing envelopes to pass lightweight references and worker arms to fetch artifacts on demand via `storage.GetArtifact`.
+   * **Parameter Key**: Pass explicitly via `uri`, or prefixed with `sub://` via `path`, `file`, or `url`.
+
+2. **Remote Web Endpoints (`http://` / `https://`)**:
+   * **URL Schema**: Standard HTTP/HTTPS addresses (e.g. `https://example.com/spec.md`).
+   * **Semantics**: Ingested directly by the executing arm via an HTTP client.
+   * **Parameter Key**: Pass explicitly via `url`, or automatically recognized from `path` or `directory`.
+
+3. **Host Filesystem Paths (`path`, `directory`, `file`, `dir`, `doc`)**:
+   * **Absolute Paths**: Root- or drive-prefixed paths (e.g. `/data/docs/plan.md` or `C:\data\docs\plan.md`). In distributed clusters, these must point to shared volume mounts (e.g. NFS or Kubernetes PVC).
+   * **Relative Paths Entrypoint Resolution Rule (Mandatory Standard)**:
+     * **Normalization Anchor**: All relative paths (`./docs`, `docs/PRD.md`, `{-path ./plan}`) **must be resolved strictly at the Central Brain gateway entrypoint** (`filepath.Abs`) using the Central Brain's current working directory (CWD).
+     * **Cross-Node Determinism**: Worker arms frequently run in separate containers or child processes with different working directories. If remote arms resolved relative paths using their own CWD, operations would fail with `file not found` or read incorrect data. Central resolution ensures envelopes traversing the NATS bus always carry globally unambiguous absolute paths.
+   * **`file://` Scheme**: File URI schemes (`file:///path/to/doc`) are automatically stripped and normalized at the gateway.
+
+4. **Input Ingestion Precedence**:
+   `uri` (`sub://`) -> `url` (`http://`/`https://`) -> `path`/`file` -> `text`/`content` -> `directory` (defaulting to `docs` or `.` under Central Brain CWD).
 
 ### 2.3 Execution Paradigm: Automated Planning vs. Cross-Tier Self-Evolution
 Do users need to manually configure and implement each arm? **No.**
@@ -107,13 +131,17 @@ flowchart TD
 
 ### 2.4 Multi-Language Plugins & Default System Arm Matrix
 
+> [!TIP]
+> For complete Arm manifest specifications, capability declarations, and Claude-compliant Skill definitions (`SKILL.md`), see the dedicated [Octo-Arm Developer Specification & Integration Guide](arm_developer_guide.md).
+
 #### 1. Multi-Language Mounting Patterns
 - **Multi-Language Worker SDK**: Build independent worker pods in Python, TypeScript, Rust, or Java using `bridge/python` or lightweight NATS/Redis clients;
 - **Standard MCP Plugins**: Mount off-the-shelf Stdio/SSE Model Context Protocol servers; Octpex wraps them natively into Octo-Arms;
 - **Wasm & Sandboxed Scripts**: Execute dynamically synthesized scripts inside lightweight WebAssembly runtimes or container sandboxes without restarts.
 
 #### 2. Default System Arm Matrix
-- **Perception**: `distill-telemetry` (streaming hash log deduplication), `file-drain-harvester` (shared volume increment watcher);
+- **Document Intelligence (Resident Arm)**: `arm-doc-distiller` (implements `analyze-document`, `extract-action-items`, and `distill-document`, supporting directory, file, URL, and direct text modes for automated executive summary and action item distillation);
+- **Log Telemetry (Optional Non-Resident)**: `process-logs` / `arm-log-processor` (streaming log processing and hash deduplication, backward-compatible alias `distill-telemetry`), `file-drain-harvester` (shared volume increment watcher);
 - **Remediation**: `dynamic-mcp-executor` (executes synthesized tools), `k8s-remediation-arm` (stateless pod rollouts and self-healing);
 - **Content Production**: `web-researcher` (fact extraction), `markdown-synthesizer` (draft generation), `critic-gate-evaluator` (multi-round objective rubric review);
 - **HITL & Safety**: `hitl-notifier-arm` (suspends on high risk and alerts Slack/DingTalk), `git-ops-arm` (commits and opens pull requests);

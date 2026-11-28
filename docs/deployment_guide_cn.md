@@ -141,6 +141,24 @@ Octpex 在 `deploy/` 目录下提供了生产级开箱即用的集群交付配�
   * 腕足工作负载（`arms`）支持按需指定专用 SLM 伴生容器（如代码修复腕足挂载 `qwen2.5-coder-1.5b`），未指定时自动回退继承全局 `default_slm`（如 `qwen2.5-1.5b`）；
   * 提供即用型演练清单：`kubectl apply -f deploy/k8s/arm-sidecar-demo.yaml`，观察双容器 Pod 本地 Localhost 零跳低延迟伴生形态。
 
+### 1.5 腕足一级集中管控（arms_manager 单一控制入口）
+
+Octpex 采用一级集中化开关体系，彻底解耦「生命周期生效开关」与「工作负载技术规格」，实现单机与集群生产环境下的极简运维心智模型：
+
+1. **统一顶层生效入口（`arms_manager`）**
+   - 位于配置文件顶层，作为管控腕足启停的唯一生效权威入口：
+     ```yaml
+     arms_manager:
+       - arm-doc-distiller: true
+       - arm-log-processor: false
+     ```
+   - **白名单机制（权威约束）**：当配置文件声明了 `arms_manager` 列表时，**未在列表中显式声明的腕足缺省判定为关闭（`false`）**。
+   - **缺省放行机制**：若配置文件完全省略 `arms_manager` 段落（例如开发快速调试时），系统缺省放行全部在 `arms` 中声明的工作负载。
+
+2. **工作负载解耦定义（`arms`）**
+   - 位于 `arms:` 字典块下，专注于工作负载本身的运行要素（`driver`、`manifest_path`、`replicas`、`slm_profile`、`hardware_tier`、`worker_image`、`capability_tags`）。
+   - **无需冗余开关**：`arms:` 内部无需配置 `enabled: true/false`，亦无需通过设置 `replicas: 0` 借道关闭腕足，避免多级开关相互打架。腕足的装载与激活完全由顶层 `arms_manager` 决定。
+
 ---
 
 ## 2. 生产级业务实战示例演练
@@ -202,13 +220,35 @@ Octpex 内置了 FinOps 财务审计计算引擎（`pkg/telemetry/finops.go`）�
 
 ## 4. 验证默认任务
 
+### 4.1 验证常驻文档分析腕足
+
+`octpex run` 默认常驻挂载 `arm-doc-distiller`（具备 `analyze-document`、`extract-action-items` 与 `distill-document` 能力）：
+
 ```sh
 go run ./cmd/octpex run -profile=local -port=8080
 ```
 
 ```sh
+# 验证目录文档全量分析与行动项提取 (默认扫描 docs/ 目录)
 curl -s http://localhost:8080/api/v1/dispatch -H 'Content-Type: application/json' \
-  -d '{"target_capability":"distill-telemetry","session_id":"demo","envelope_id":"e1","trace_id":"t1","parameters":{"log":"WARN retry\nWARN retry"}}'
+  -d '{"target_capability":"analyze-document","session_id":"demo","envelope_id":"e1","trace_id":"t1","parameters":{"directory":"docs"}}'
+
+# 验证单文件精准行动项提取
+curl -s http://localhost:8080/api/v1/dispatch -H 'Content-Type: application/json' \
+  -d '{"target_capability":"extract-action-items","session_id":"demo","envelope_id":"e2","trace_id":"t2","parameters":{"path":"docs/PRD.md"}}'
 ```
 
-预期返回 `SUCCESS`、一行 `WARN retry`、版本为 1 的产物引用和执行节点 ID。省略日志会返回 `ESCALATED` 及仲裁决定。FinOps 和 SSE 的观察范围为当前进程。
+预期返回 `SUCCESS`、提取的执行摘要（[Executive Summary & Key Takeaways]）、带源文件标记的行动项清单（[Extracted Action Items & Deliverables]）、版本为 1 的 CAS 产物引用及执行节点 ID。
+
+### 4.2 验证可选日志处理腕足
+
+若需启用日志流式处理与去噪（原 `distill-telemetry`），请通过 `-log-worker` 参数挂载可选的 `arm-log-processor`（能力标识 `process-logs`）：
+
+```sh
+go run ./cmd/octpex run -profile=local -port=8080 -log-worker
+
+curl -s http://localhost:8080/api/v1/dispatch -H 'Content-Type: application/json' \
+  -d '{"target_capability":"process-logs","session_id":"demo","envelope_id":"e3","trace_id":"t3","parameters":{"log":"WARN retry\nWARN retry"}}'
+```
+
+预期返回 `SUCCESS`、一行去重后的 `WARN retry`、版本为 1 的产物引用和执行节点 ID。省略日志会返回 `ESCALATED` 及仲裁决定。FinOps 和 SSE 的观察范围为当前进程。

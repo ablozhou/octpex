@@ -1,0 +1,257 @@
+# ==============================================================================
+# Octpex Biomimetic Distributed Agent Nervous System - Complete Configuration Reference
+# ==============================================================================
+# This configuration file is a comprehensive reference demonstrating all supported
+# sections, parameters, data types, units, and valid options across all topology tiers.
+#
+# Supported Formats: YAML (.yaml, .yml) and JSON (.json)
+# Parser Pipeline  : yaml.YAMLToJSON -> json.Unmarshal
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. Topology Profile
+# ------------------------------------------------------------------------------
+# Profile defines the deployment mode label:
+# - "local"   : Single-node developer workstation (zero external infrastructure dependencies)
+# - "cluster" : Distributed production cluster (NATS JetStream, Redis CAS, etcd registry)
+# - "k8s"     : Kubernetes native multi-pod deployment
+# Note: Distribution is dynamically determined by whether non-in_memory components are enabled.
+profile: "cluster"
+
+# ------------------------------------------------------------------------------
+# 2. Octo-Brain (Central Frontier Reasoning & Strategic Planning)
+# ------------------------------------------------------------------------------
+brain:
+  orchestrator:
+    # Maximum concurrent tasks orchestrated globally by the Central Brain
+    max_parallel_tasks: 32
+
+    # Timeout in milliseconds before an edge ganglion reflex escalates to Central Brain
+    escalation_timeout_ms: 30000
+
+  frontier:
+    # Primary frontier LLM provider: "openai", "anthropic", "gemini", "deepseek", "azure", "ollama"
+    provider: "gemini"
+
+    # OpenAI-compatible API base URL
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+
+    # Environment variable holding the authentication API key (never hardcode secret keys in YAML)
+    api_key_env: "GEMINI_API_KEY"
+
+    # Model identifier
+    model: "gemini-2.0-flash"
+
+    # Sampling temperature: 0.0 for deterministic code/routing, 0.2-0.7 for creative synthesis
+    temperature: 0.2
+
+  # Optional fallback capability tag when user natural language does not match any registered skill.
+  # If empty or omitted (""), Central Brain responds directly using its frontier LLM or topology guidance.
+  # If specified (e.g. "analyze-document"), tasks without matching capabilities route here.
+  default_fallback_capability: ""
+
+# ------------------------------------------------------------------------------
+# 3. Basal Nerve Ring (Dynamic Capability Discovery & Arm Registry)
+# ------------------------------------------------------------------------------
+ring:
+  # Registry backend type:
+  # - "in_memory" : Channel/Mutex-based memory registry for single-node local runs
+  # - "etcd"      : Distributed consensus registry for Kubernetes / high-availability clusters
+  registry_type: "etcd"
+
+  # List of etcd cluster member endpoints (required when registry_type is "etcd")
+  endpoints:
+    - "http://etcd-cluster-1:2379"
+    - "http://etcd-cluster-2:2379"
+    - "http://etcd-cluster-3:2379"
+
+  # Lease TTL in seconds for etcd key-value heartbeat registrations
+  lease_ttl_seconds: 5
+
+  # Heartbeat timeout in milliseconds before an Arm worker is marked OFFLINE
+  heartbeat_ttl_ms: 5000
+
+  # Background janitor sweep interval in milliseconds to prune dead Arm nodes
+  sweep_interval_ms: 2000
+
+# ------------------------------------------------------------------------------
+# 4. Basal Data Substrate (Zero-Copy Shared CAS Artifact Store)
+# ------------------------------------------------------------------------------
+substrate:
+  # Storage backend type:
+  # - "in_memory" : Atomic in-memory key-value map with version tracking
+  # - "redis"     : Redis key-value store with distributed atomic CAS operations
+  type: "redis"
+
+  # Redis host and port (required when type is "redis")
+  endpoint: "redis-cluster:6379"
+
+  # Key prefix used to namespace substrate data keys in Redis
+  key_prefix: "octpex:sub"
+
+  # Default artifact expiration Time-To-Live in milliseconds (86400000 ms = 24 hours)
+  default_ttl_ms: 86400000
+
+# ------------------------------------------------------------------------------
+# 5. Nervous Bus (Dual-Plane Reflex Communication Fabric)
+# ------------------------------------------------------------------------------
+bus:
+  # Message bus implementation:
+  # - "in_memory"      : High-throughput bounded Go channel for standalone mode
+  # - "nats_jetstream" : Distributed pub/sub bus with message replay and queue-group load balancing
+  type: "nats_jetstream"
+
+  # Internal channel buffer size (ring buffer depth per capability subscription)
+  buffer_size: 4096
+
+  # NATS cluster connection URL (required when type is "nats_jetstream")
+  url: "nats://nats-cluster:4222"
+
+  # Queue group name for load-balancing envelopes across redundant Arm worker replicas
+  queue_group: "arm-workers"
+
+  # Vertical dispatch plane subject: Brain -> Arm command and execution stream
+  vertical_subject: "octpex.vertical.dispatch"
+
+  # Lateral reflex plane subject: Arm -> Arm peer handoff and state coordination
+  lateral_subject: "octpex.lateral.handoff"
+
+# ------------------------------------------------------------------------------
+# 6. AbloEx Sandbox (Pre-Admission AST Gate & Execution Isolation)
+# ------------------------------------------------------------------------------
+sandbox:
+  # Sandbox policy provider: "abloex" (AST pre-admission scanner & memory limiter)
+  provider: "abloex"
+
+  # Hard memory limit per execution step in Megabytes
+  memory_limit_mb: 512
+
+  # Maximum execution time limit per step in milliseconds
+  timeout_ms: 10000
+
+  # Enforce strict network isolation for untrusted dynamic code execution
+  network_isolated: true
+
+# ------------------------------------------------------------------------------
+# 7. Multi-LLM Frontier Provider Pool (Arbitration & Strategy Switching)
+# ------------------------------------------------------------------------------
+# Defines a pool of frontier models that Central Brain can dynamically select
+# based on task complexity, cost requirements, or domain specialization.
+llm_providers:
+  gemini-flash:
+    provider: "gemini"
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+    api_key_env: "GEMINI_API_KEY"
+    model: "gemini-2.0-flash"
+    temperature: 0.1
+    purpose: "Fast intention extraction & high-throughput task routing"
+
+  gpt-4o:
+    provider: "openai"
+    base_url: "https://api.openai.com/v1"
+    api_key_env: "OPENAI_API_KEY"
+    model: "gpt-4o"
+    temperature: 0.1
+    purpose: "Complex multi-agent arbitration, legal review & architecture planning"
+
+  deepseek-v3:
+    provider: "deepseek"
+    base_url: "https://api.deepseek.com/v1"
+    api_key_env: "DEEPSEEK_API_KEY"
+    model: "deepseek-chat"
+    temperature: 0.2
+    purpose: "Cost-effective high-volume code synthesis and document distillation"
+
+# ------------------------------------------------------------------------------
+# 8. Edge SLM Catalog (Injected as Sidecars into Octo-Arm Worker Pods)
+# ------------------------------------------------------------------------------
+# Catalog of lightweight Small Language Models (SLMs) running locally alongside
+# Arm workers for zero-cloud-token reflex processing (System 1 fast thinking).
+slm_catalog:
+  # Default fallback SLM profile when an Arm omits slm_profile
+  default_slm: "qwen2.5-1.5b"
+
+  profiles:
+    qwen2.5-0.5b:
+      engine: "ollama" # "ollama", "llama.cpp", or "vllm"
+      image: "octpex/slm-runtime:qwen2.5-0.5b"
+      model: "qwen2.5:0.5b"
+      port: 11434
+      purpose: "Ultra-low latency log deduplication and metric anomaly screening"
+
+    qwen2.5-1.5b:
+      engine: "ollama"
+      image: "octpex/slm-runtime:qwen2.5-1.5b"
+      model: "qwen2.5:1.5b"
+      port: 11434
+      purpose: "Standard edge reflex and Gate 2 self-repair (Platform Default)"
+
+    qwen2.5-coder-1.5b:
+      engine: "ollama"
+      image: "octpex/slm-runtime:qwen2.5-coder-1.5b"
+      model: "qwen2.5-coder:1.5b"
+      port: 11434
+      purpose: "Automated git patch synthesis and unit test assertion verification"
+
+# ------------------------------------------------------------------------------
+# 9. Edge Arms Activation Manager (Single-Tier Master Switch)
+# ------------------------------------------------------------------------------
+# arms_manager provides the single source of truth for arm activation:
+# - Whitelist semantics: if switches are listed, only arms set to true are mounted.
+#   Any arm not listed defaults to false.
+# - If arms_manager is omitted entirely, all declared arms default to active.
+# - Format 1 (List):
+#     arms_manager:
+#       - arm-doc-distiller: true
+#       - arm-log-processor: false
+# - Format 2 (Map):
+#     arms_manager:
+#       enabled: true # Optional global master killswitch
+#       arm-doc-distiller: true
+#       arm-log-processor: false
+arms_manager:
+  - arm-doc-distiller: true
+  - arm-log-processor: false
+  - arm-weather: true
+
+# ------------------------------------------------------------------------------
+# 10. Declared Octo-Arm Workloads (Config-Driven Mounting & Topology)
+# ------------------------------------------------------------------------------
+# Specifies the workload definitions and execution parameters for all arms.
+arms:
+  # Document Intelligence & Action Item Extraction Arm
+  arm-doc-distiller:
+    driver: "doc_distiller"
+    manifest_path: "pkg/arms/doc_distiller/arm.yaml"
+    replicas: 1
+    worker_image: "octpex/arm-doc-distiller:latest"
+    slm_profile: "qwen2.5-1.5b" # References profile in slm_catalog, or "none" for purely deterministic
+    capability_tags:
+      - "analyze-document"
+      - "extract-action-items"
+      - "distill-document"
+    hardware_tier: "TIER_0_CPU_EDGE"
+    endpoint: "local://arm-doc-distiller"
+
+  # AIOps Autonomous Log Drain & Telemetry Worker
+  arm-log-processor:
+    driver: "log_processor"
+    replicas: 0
+    worker_image: "octpex/arm-log-processor:latest"
+    slm_profile: "none" # Pure deterministic Level 0 filtering without SLM sidecar
+    capability_tags:
+      - "process-logs"
+      - "distill-telemetry"
+    hardware_tier: "TIER_0_CPU_EDGE"
+    endpoint: "local://arm-log-processor"
+
+  # Meteorological & External Tool MCP Arm
+  arm-weather:
+    driver: "weather"
+    replicas: 1
+    worker_image: "octpex/arm-weather:latest"
+    slm_profile: "none"
+    capability_tags:
+      - "get_current_temperature"
+    hardware_tier: "TIER_0_CPU_EDGE"
+    endpoint: "http://127.0.0.1:8081"

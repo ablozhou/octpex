@@ -37,7 +37,7 @@
 **Octpex** 旨在让企业级多智能体系统（Multi-Agent Systems）在经济成本上可持续、在响应速度上达到亚秒级、在能力上具备持续自我进化特性。
 
 * **Octpex 是什么：** 一个领域无关的**分布式认知调度底座与运行时（Distributed Cognitive Fabric & Scheduling Runtime）**。它通过共享协调神经环（**Basal Nerve Ring**），在顶层中枢推理模型（**Octo-Brain**）的统筹下，调度海量搭载本地小模型（SLM, 0.5B–3B）的自主边缘执行节点（**Octo-Arms**）。
-* **Octpex 不是什么：** Octpex **不是**单机/单进程 Agent 编排 SDK（如 LangGraph、Google ADK 或 CrewAI），也**不是**底层容器隔离沙盒（如 AbloEx）。它充当连接异构智能体的**“分布式神经系统”**，跨节点路由协同任务，就地消化 70%–85% 的常规低阶推理，并将高危工具执行委托给可插拔安全沙盒。
+* **Octpex 不是什么：** Octpex **不是**单机/单进程 Agent 编排 SDK（如 LangGraph、Google ADK 或 CrewAI），也**不是**底层容器隔离沙盒（如 AbloEx）。它充当连接异构智能体的**分布式神经系统**，跨节点路由协同任务，就地消化 70%–85% 的常规低阶推理，并将高危工具执行委托给可插拔安全沙盒。
 
 ---
 
@@ -57,8 +57,49 @@ make run
 
 > [!TIP]
 > 此时浏览器直接打开 **`http://localhost:8080`** 即可实时查看神经拓扑看板、活跃腕足状态与实时 FinOps 降本指标。
+> 启动时系统已默认常驻挂载**文档智能精炼与行动项提取腕足 (`arm-doc-distiller`)**，无需额外启动任何外部 Worker 即可开箱执行文档分析。
 
-### 步骤 2：启动天气 MCP 腕足 Worker (监听 8081 端口)
+### 步骤 2：体验开箱即用的常驻腕足 (文档精炼与行动项提取)
+
+`octpex run` 默认挂载常驻的 `arm-doc-distiller`，具备 `analyze-document`、`extract-action-items`、`distill-document` 能力。
+
+#### 1. 智能文档分析入参支持：
+* **`uri` (CAS 底座指针)**：指定 `sub://` 共享基质引用指针，跨节点零拷贝分析。
+* **`directory` (目录分析，默认 `./docs`)**：自动递归扫描目录中的规范文档（网关自动将相对路径归一化）。
+* **`path` (单文件分析)**：指定本地文件路径（如 `docs/PRD.md` 或 `README.md`）。
+* **`url` (在线文档分析)**：输入网络 HTTP/HTTPS 链接抓取并分析。
+* **`text` / `content` (直接文本输入)**：直接输入长文本、需求草稿或会议纪要。
+> 详细路径解析规范与 CAS 零拷贝机制请参阅 [开发者指南 (Section 2.2.1)](docs/developer_guide_cn.md#221-任务路径-uri-与相对路径解析规范)。
+
+#### 2. 快速调用方式：
+在 Web 看板 **`http://localhost:8080`** 的 **Interactive Biomimetic Dialogue** 对话框中直接点击 `文档分析 (docs/)` 或输入自然语言，亦可通过 REST API 派发：
+
+```bash
+# 分析 docs/ 目录全部规范文档并汇总行动项
+curl -X POST http://localhost:8080/api/v1/dispatch \
+  -H "Content-Type: application/json" \
+  -d '{
+    "target_capability": "analyze-document",
+    "parameters": {
+      "directory": "docs"
+    }
+  }'
+
+# 分析指定文件行动项
+curl -X POST http://localhost:8080/api/v1/dispatch \
+  -H "Content-Type: application/json" \
+  -d '{
+    "target_capability": "extract-action-items",
+    "parameters": {
+      "path": "docs/PRD.md"
+    }
+  }'
+```
+
+> [!NOTE]
+> **可选日志处理腕足**：日志流式处理与去噪（原 `distill-telemetry`）已重命名为 `process-logs`（`arm-log-processor`）。为保持生产环境精简，该能力属于非产线常驻腕足，可通过 `octpex run -log-worker` 命令按需挂载。
+
+### 步骤 3：启动天气 MCP 腕足 Worker (可选外部腕足，监听 8081 端口)
 
 在另一个终端中，启动由 `arm.yaml` 声明驱动的天气腕足服务：
 
@@ -69,7 +110,7 @@ python examples/weather_mcp_arm/server.py 8081
 > [!NOTE]
 > 腕足启动后，其后台守护线程会自动向中央大脑 (`http://127.0.0.1:8080/api/v1/register`) 发起**自治自注册**，并以 5 秒间隔发送心跳保活。此时刷新 `http://localhost:8080` 看板，可在 **3. OCTO-ARMS MESH** 中看到 `arm-weather-mcp` 绿色在线卡片。
 
-### 步骤 3：体验仿生任务调度与交互对话
+### 步骤 4：体验多腕足仿生任务调度与交互对话
 
 #### 方式 A：8080 Web 控制台自然语言交互（最推荐）
 浏览器打开 **`http://localhost:8080`**，在页面上方的 **Interactive Biomimetic Dialogue** 面板中：

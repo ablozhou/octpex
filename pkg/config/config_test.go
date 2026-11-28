@@ -70,10 +70,13 @@ max_parallel_tasks: 64
 }
 
 func TestShippedProfilesAndSections(t *testing.T) {
-	for _, profile := range []string{"cluster", "local"} {
-		c, err := LoadConfig("../../configs/" + profile + ".yaml")
-		if err != nil || c.Profile != profile {
-			t.Fatalf("%s: %v", profile, err)
+	for _, file := range []string{"cluster.yaml", "local.yaml", "example_full.yaml", "example_full_cn.yaml"} {
+		c, err := LoadConfig("../../configs/" + file)
+		if err != nil {
+			t.Fatalf("failed to parse %s: %v", file, err)
+		}
+		if c.Profile == "" {
+			t.Fatalf("%s missing profile", file)
 		}
 	}
 	file := filepath.Join(t.TempDir(), "override.yaml")
@@ -175,5 +178,89 @@ arms:
 	}
 	if metricsSLM != nil {
 		t.Fatalf("expected nil SLM for none profile, got %+v", metricsSLM)
+	}
+}
+
+func TestArmsManagerSingleTierLogic(t *testing.T) {
+	// Case 1: arms_manager omitted -> declared arms default to active
+	cfg := &Config{
+		Arms: map[string]ArmWorkloadConfig{
+			"arm-a": {Replicas: 1},
+			"arm-b": {Replicas: 1, Enabled: boolPtr(false)},
+			"arm-z": {Replicas: 0},
+		},
+	}
+	if !cfg.IsArmActive("arm-a") {
+		t.Errorf("expected arm-a active when arms_manager omitted and replicas > 0")
+	}
+	if cfg.IsArmActive("arm-b") {
+		t.Errorf("expected arm-b inactive when arm.enabled is false")
+	}
+	if cfg.IsArmActive("arm-z") {
+		t.Errorf("expected arm-z inactive when replicas is 0 and enabled omitted")
+	}
+
+	// Case 2: Master switch false -> turns off all arms
+	cfg.ArmsManager.MasterEnabled = boolPtr(false)
+	if cfg.IsArmActive("arm-a") {
+		t.Errorf("expected arm-a inactive when master switch is false")
+	}
+
+	// Case 3: arms_manager active switches whitelist
+	// When arms_manager specifies switches, any unlisted arm defaults to false
+	cfg.ArmsManager.MasterEnabled = nil
+	cfg.ArmsManager.Switches = map[string]bool{
+		"arm-a": true,
+		"arm-c": false,
+	}
+	cfg.Arms["arm-c"] = ArmWorkloadConfig{Replicas: 1}
+	cfg.Arms["arm-d"] = ArmWorkloadConfig{Replicas: 1}
+
+	if !cfg.IsArmActive("arm-a") {
+		t.Errorf("expected arm-a active (listed true)")
+	}
+	if cfg.IsArmActive("arm-c") {
+		t.Errorf("expected arm-c inactive (listed false)")
+	}
+	if cfg.IsArmActive("arm-d") {
+		t.Errorf("expected arm-d inactive (unlisted in arms_manager defaults to false)")
+	}
+
+	// Case 4: YAML decode list format (- arm-1: true, - arm-2: false)
+	yamlContent := `
+profile: "local"
+arms_manager:
+  - arm-1: true
+  - arm-2: false
+arms:
+  arm-1:
+    replicas: 1
+  arm-2:
+    replicas: 1
+  arm-3:
+    replicas: 1
+`
+	tmpDir := t.TempDir()
+	confPath := filepath.Join(tmpDir, "switch_test.yaml")
+	_ = os.WriteFile(confPath, []byte(yamlContent), 0644)
+	loadedCfg, err := LoadConfig(confPath)
+	if err != nil {
+		t.Fatalf("LoadConfig failed on list format: %v", err)
+	}
+	if !loadedCfg.IsArmActive("arm-1") {
+		t.Errorf("expected arm-1 active from list format")
+	}
+	if loadedCfg.IsArmActive("arm-2") {
+		t.Errorf("expected arm-2 inactive from list format (false)")
+	}
+	if loadedCfg.IsArmActive("arm-3") {
+		t.Errorf("expected arm-3 inactive because not listed in arms_manager")
+	}
+
+	// Case 5: Single-tier authoritative override
+	// arms_manager switch dictates activation state directly
+	loadedCfg.ArmsManager.Switches["arm-2"] = true
+	if !loadedCfg.IsArmActive("arm-2") {
+		t.Errorf("expected arm-2 active once switched to true in arms_manager")
 	}
 }

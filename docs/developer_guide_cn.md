@@ -56,9 +56,9 @@ flowchart TD
 ### 2.1 任务感知与精准分发（能力契约）
 腕足与调度中枢之间解耦，完全通过统一契约流转：
 1. **能力标签契约（`TargetCapability`）**：
-   任务信封（`NervousEnvelope`）标明其目标能力（如 `distill-telemetry`、`blog-writer`）。NATS JetStream 消息总线按主题 `octpex.lateral.<capability>` 进行精准广播或负载均衡派发。
+   任务信封（`NervousEnvelope`）标明其目标能力（如 `analyze-document`、`process-logs`、`blog-writer`）。NATS JetStream 消息总线按主题 `octpex.lateral.<capability>` 进行精准广播或负载均衡派发。
 2. **能力自注册（`ArmManifest`）**：
-   每个腕足启动时，在 `ArmManifest` 中声明其具备的 `capability_tags`（如 `["distill-telemetry"]`）并自注册至 etcd 基底神经环。
+   每个腕足启动时，在 `ArmManifest` 中声明其具备的 `capability_tags`（如 `["analyze-document", "extract-action-items"]`）并自注册至 etcd 基底神经环。
 3. **腕足内部路由分发**：
    腕足适配器内部维护 `handlers map[string]HandlerFunc`，收到信封后依据 `env.TargetCapability` 毫秒级分派至具体函数。未注册的能力则安全阻断并向中枢升级（`ESCALATED`）。
 
@@ -69,6 +69,30 @@ flowchart TD
    若信封未指定规则，腕足执行内置的默认高性能策略（例如针对高频日志执行流式哈希唯一化去重，实现微秒级响应与 0 Token 消耗）。
 3. **大数据零拷贝传递（`SubstrateRefs`）**：
    海量日志与长篇大纲绝不塞入信封体内部，而是写入共享数据底座（Redis CAS / S3），信封仅承载轻量指针 `sub://...`（Pass-by-Reference）。
+
+### 2.2.1 任务路径 URI 与相对路径解析规范
+在分布式异构协同架构中，分析任务涉及的文件、目录、远程网络资源与共享大对象具有跨 Pod、跨容器的物理隔离性。为了保证本地单机（Local）与分布式集群（Cluster / K8s）环境下的行为完全一致，系统定义了如下严格路径与 URI 规范：
+
+1. **分布式共享数据底座 URI (`sub://`)**：
+   * **URI 格式**：`sub://<session_id>/<scope>/<artifact_id>`（例如 `sub://sess-001/doc-analysis/report.json`）。
+   * **设计定位**：CAS（Content-Addressable Storage）引用指针，由 `DataSubstrateSPI`（Redis CAS 或内存底座）支撑。
+   * **适用场景**：适用于分布式跨节点协同，大体积文档、代码片段、日志数据直接落入 CAS 底座，信封仅传递轻量指针，避免挤爆总线，各节点按需通过 `storage.GetArtifact` 获取。
+   * **入参键**：支持直接通过 `uri` 下发，亦兼容在 `path`、`file` 或 `url` 中传入以 `sub://` 开头的字符串。
+
+2. **在线网络链接 (`http://` / `https://`)**：
+   * **URL 格式**：标准网络 HTTP/HTTPS 链接（例如 `https://example.com/spec.md`）。
+   * **设计定位**：腕足网络抓取客户端从公网或内网微服务拉取文本内容并分析。
+   * **入参键**：支持直接通过 `url` 下发，亦自动识别在 `path` 或 `directory` 中传入的 HTTP/HTTPS 字符串。
+
+3. **本地宿主文件系统路径 (`path`, `directory`, `file`, `dir`, `doc`)**：
+   * **绝对路径**：以根目录或盘符开头的完整路径（如 `/data/docs/plan.md` 或 `C:\data\docs\plan.md`）。在分布式多节点环境中，要求该路径映射于共享卷挂载点（如 NFS、PVC）。
+   * **相对路径的中枢网关归一化规则（强制标准）**：
+     * **归一化锚点**：所有相对路径（如 `./docs`、`docs/PRD.md`、`{-path ./plan}`）**必须且只能在 Central Brain（中枢大脑网关）入口处**依据中枢的工作目录（CWD）通过 `filepath.Abs` 转换为绝对路径。
+     * **跨节点一致性保证**：远程腕足 Worker 运行在独立的容器或子进程中，拥有各自不同的工作目录。如果交由远程腕足自行按其 CWD 解析相对路径，将必然导致文件找不到（`file not found`）或错误读取。在中枢入口（`handleDispatch` 与 `parseChatCommand`）处统一解析，确保进入消息总线分发的信封均携带确定的全局统一路径。
+   * **`file://` 协议头**：支持携带 `file:///path/to/file` 协议头，中枢入口自动剥离并执行归一化。
+
+4. **文档分析入参解析优先级**：
+   `uri` (`sub://`) -> `url` (`http://`/`https://`) -> `path`/`file` -> `text`/`content` -> `directory`（缺省兜底为 Central Brain CWD 下的 `docs` 或 `.`）。
 
 ### 2.3 任务执行模式：全自动编排 vs 跨层自进化（Self-Evolving）
 用户是否需要手动编写每个腕足并配置全部正则？**不需要。**
@@ -107,13 +131,17 @@ flowchart TD
 
 ### 2.4 多语言插件化接入与系统缺省腕足矩阵
 
+> [!TIP]
+> 针对边缘腕足（Arm）与 Claude 规范技能（SKILL.md）的详细开发规范、目录结构与接入范例，请参阅专门的 [Octo-Arm 腕足开发者规范与接入指南](arm_developer_guide_cn.md)。
+
 #### 1. 多语言插件化接入形态
 - **多语言 Worker SDK**：利用 `bridge/python` 或轻量通信协议，使用 Python、TypeScript、Rust 或 Java 编写独立进程/Pod，启动后向总线报到即成活体腕足；
 - **标准 MCP 协议插件挂载**：直接挂载开源社区现有的标准 Stdio/SSE MCP Server，Octpex 自动将其包装为边缘腕足；
 - **Wasm / 脚本沙箱热加载**：针对大脑自进化合成的代码，通过 WebAssembly 或安全沙箱实现免重启热插拔。
 
 #### 2. 系统建议缺省腕足矩阵
-- **遥测感知类**：`distill-telemetry`（高频哈希流式去噪）、`file-drain-harvester`（共享卷增量嗅探）；
+- **文档智能类（常驻腕足）**：`arm-doc-distiller`（包含 `analyze-document`、`extract-action-items`、`distill-document`，支持目录、单文件、URL与文本四种模式，自动提炼执行摘要与行动项）；
+- **日志遥测类（按需选装）**：`process-logs` / `arm-log-processor`（日志流式处理与高频哈希去噪，兼容别名 `distill-telemetry`）、`file-drain-harvester`（共享卷增量嗅探）；
 - **动态自愈类**：`dynamic-mcp-executor`（大脑合成脚本热执行）、`k8s-remediation-arm`（Pod 滚动重启与自愈）；
 - **内容生产类**：`web-researcher`（技术事实提炼）、`markdown-synthesizer`（大纲起草）、`critic-gate-evaluator`（客观指标多轮评审）；
 - **安全协同类**：`hitl-notifier-arm`（高危门禁挂起与飞书/Slack 报警）、`git-ops-arm`（产物 Git 提交与 PR 流水线）；

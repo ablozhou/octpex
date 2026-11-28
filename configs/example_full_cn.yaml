@@ -1,0 +1,253 @@
+# ==============================================================================
+# Octpex 仿生分布式 Agent 认知系统 - 完整配置全集参考指南
+# ==============================================================================
+# 本配置文件是包含 Octpex 所有支持层级、配置节、字段参数、数据类型、单位及取值的全集参考。
+#
+# 支持格式：YAML (.yaml, .yml) 与 JSON (.json)
+# 解析机制：yaml.YAMLToJSON -> json.Unmarshal 统一数据管道
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. 运行拓扑预设 (Topology Profile)
+# ------------------------------------------------------------------------------
+# profile 定义部署环境的人类可读标识：
+# - "local"   : 单机开发者环境（零外部依赖，使用纯内存 CAS、通道总线及内存注册中心）
+# - "cluster" : 分布式高可用生产集群（对接 NATS JetStream、Redis 共享 CAS、etcd 注册中心）
+# - "k8s"     : Kubernetes 原生多 Pod 多工作节点部署
+# 注：系统是否以分布式模式运行，由下方是否配置了非内存型组件自动动态判定。
+profile: "cluster"
+
+# ------------------------------------------------------------------------------
+# 2. Octo-Brain 大脑中心 (前沿大模型推理、意图识别与全局编排)
+# ------------------------------------------------------------------------------
+brain:
+  orchestrator:
+    # 大脑全局最大并行任务调度数
+    max_parallel_tasks: 32
+
+    # 边缘神经节反射执行超时时间（毫秒），超时后任务将升级上报给大脑仲裁
+    escalation_timeout_ms: 30000
+
+  frontier:
+    # 战略前沿大模型提供商："openai", "anthropic", "gemini", "deepseek", "azure", "ollama"
+    provider: "gemini"
+
+    # OpenAI 兼容格式接口的基础请求 URL
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+
+    # 存储 API 密钥的环境变量名称（严禁在配置文件中硬编码明文密钥）
+    api_key_env: "GEMINI_API_KEY"
+
+    # 前沿大模型名称标识
+    model: "gemini-2.0-flash"
+
+    # 采样温度系数：0.0 代表确定性极高代码生成与严格意图路由，0.2-0.7 代表适度创造性归纳总结
+    temperature: 0.2
+
+  # 可选的兜底能力标识：当用户自然语言无法匹配任何已注册的 Arm 技能时生效。
+  # 若为空字符串或省略（""），大脑将直接使用前沿大模型或根据当前活跃 Arm 拓扑进行直接应答。
+  # 若指定能力名（如 "analyze-document"），未识别指令将全部路由分发至该能力执行。
+  default_fallback_capability: ""
+
+# ------------------------------------------------------------------------------
+# 3. Basal Nerve Ring 神经基底环 (动态能力发现与 Arm 注册心跳中枢)
+# ------------------------------------------------------------------------------
+ring:
+  # 注册中心后端驱动类型：
+  # - "in_memory" : 基于 Go Channel/Mutex 互斥锁的高速内存注册中心（适合单机开发）
+  # - "etcd"      : 基于 etcd 分布式共识协议的多副本注册中心（适合云原生/K8s 集群部署）
+  registry_type: "etcd"
+
+  # etcd 集群成员节点接入端点列表（registry_type 为 "etcd" 时必填）
+  endpoints:
+    - "http://etcd-cluster-1:2379"
+    - "http://etcd-cluster-2:2379"
+    - "http://etcd-cluster-3:2379"
+
+  # etcd 键值租约保活生存周期（秒）
+  lease_ttl_seconds: 5
+
+  # Arm 心跳超时间隔（毫秒），超出该时间未收到心跳将被标记为 OFFLINE
+  heartbeat_ttl_ms: 5000
+
+  # 后台清理巡检扫描周期（毫秒），定期剔除过期不健康的死节点
+  sweep_interval_ms: 2000
+
+# ------------------------------------------------------------------------------
+# 4. Basal Data Substrate 共享数据底座 (零拷贝原子 CAS 版本化介质)
+# ------------------------------------------------------------------------------
+substrate:
+  # 存储介质驱动类型：
+  # - "in_memory" : 单机带版本追踪的原子内存 Map
+  # - "redis"     : Redis 共享分布式缓存，具备全局原子 CAS 校验更新能力
+  type: "redis"
+
+  # Redis 主机地址与端口（type 为 "redis" 时必填）
+  endpoint: "redis-cluster:6379"
+
+  # 数据存储在 Redis 中的全局键名前缀
+  key_prefix: "octpex:sub"
+
+  # 产物内容默认过期存活时间（毫秒，86400000 ms = 24 小时）
+  default_ttl_ms: 86400000
+
+# ------------------------------------------------------------------------------
+# 5. Nervous Bus 神经脉冲总线 (双平面反射通信总线矩阵)
+# ------------------------------------------------------------------------------
+bus:
+  # 消息总线实现类型：
+  # - "in_memory"      : 单机有界内存 Go 通道总线，纳秒级延迟
+  # - "nats_jetstream" : NATS JetStream 消息持久化总线，支持流重放、水平负载均衡
+  type: "nats_jetstream"
+
+  # 每个能力通道的环形缓冲区深度
+  buffer_size: 4096
+
+  # NATS 集群通信连接串（type 为 "nats_jetstream" 时必填）
+  url: "nats://nats-cluster:4222"
+
+  # 队列消费组名称，用于在多副本 Arm Worker Pod 间自动做水平分发与负载均衡
+  queue_group: "arm-workers"
+
+  # 垂直调度平面主题：大脑向边缘 Arm 分发指令和下发信封的脉冲通道
+  vertical_subject: "octpex.vertical.dispatch"
+
+  # 水平反射平面主题：边缘 Arm 与 Arm 之间同级协同、数据交接和流转通道
+  lateral_subject: "octpex.lateral.handoff"
+
+# ------------------------------------------------------------------------------
+# 6. AbloEx 安全沙箱 (准入 AST 静态扫描与执行资源隔离)
+# ------------------------------------------------------------------------------
+sandbox:
+  # 沙箱安全策略执行器："abloex"（具备 AST 危险函数准入扫描与内存限制）
+  provider: "abloex"
+
+  # 单步执行物理内存硬限制配额（MB）
+  memory_limit_mb: 512
+
+  # 单步执行最大超时限制时间（毫秒）
+  timeout_ms: 10000
+
+  # 是否对动态执行环境施加严格的网络隔离规则（禁止非授权对外发包）
+  network_isolated: true
+
+# ------------------------------------------------------------------------------
+# 7. 多前沿模型资源池 (Multi-LLM Frontier Provider Pool)
+# ------------------------------------------------------------------------------
+# 提供大脑战略规划与动态模型切换的候选池，大脑可根据任务复杂度按需选用：
+llm_providers:
+  gemini-flash:
+    provider: "gemini"
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+    api_key_env: "GEMINI_API_KEY"
+    model: "gemini-2.0-flash"
+    temperature: 0.1
+    purpose: "极速意图识别、轻量级日常指令路由分发"
+
+  gpt-4o:
+    provider: "openai"
+    base_url: "https://api.openai.com/v1"
+    api_key_env: "OPENAI_API_KEY"
+    model: "gpt-4o"
+    temperature: 0.1
+    purpose: "复杂多智能体争议仲裁、法律规范审查与架构方案推演"
+
+  deepseek-v3:
+    provider: "deepseek"
+    base_url: "https://api.deepseek.com/v1"
+    api_key_env: "DEEPSEEK_API_KEY"
+    model: "deepseek-chat"
+    temperature: 0.2
+    purpose: "极高性价比的大规模代码生成、技术文档提炼与批量离线分析"
+
+# ------------------------------------------------------------------------------
+# 8. 边缘端侧小模型目录 (Edge SLM Catalog)
+# ------------------------------------------------------------------------------
+# 定义与八爪触手（Arm）共同运行的端侧轻量小模型，实现零云端 Token 开销的本地反射计算。
+slm_catalog:
+  # Arm 未显式声明 slm_profile 时缺省套用的平台标准端侧模型
+  default_slm: "qwen2.5-1.5b"
+
+  profiles:
+    qwen2.5-0.5b:
+      engine: "ollama" # 支持 "ollama", "llama.cpp", "vllm"
+      image: "octpex/slm-runtime:qwen2.5-0.5b"
+      model: "qwen2.5:0.5b"
+      port: 11434
+      purpose: "超低延迟日志去重、敏感字段脱敏及基础监控异常初筛"
+
+    qwen2.5-1.5b:
+      engine: "ollama"
+      image: "octpex/slm-runtime:qwen2.5-1.5b"
+      model: "qwen2.5:1.5b"
+      port: 11434
+      purpose: "标准边缘局部推理反射与 Gate 2 自修复纠错（平台推荐缺省配置）"
+
+    qwen2.5-coder-1.5b:
+      engine: "ollama"
+      image: "octpex/slm-runtime:qwen2.5-coder-1.5b"
+      model: "qwen2.5-coder:1.5b"
+      port: 11434
+      purpose: "自动 Git Patch 修复补丁生成与单元测试断言自愈验证"
+
+# ------------------------------------------------------------------------------
+# 9. 边缘触手激活管理器 (Edge Arms Activation Manager - 单级开关)
+# ------------------------------------------------------------------------------
+# arms_manager 是控制哪些 Arm 挂载到运行时的权威单一来源：
+# - 白名单语义：只要列出了开关项，只有被显式设置为 true 的 Arm 才会启动挂载；未列出的默认为 false。
+# - 若配置中完全省略 arms_manager，则下方 arms 中声明的所有负载默认全部激活。
+# - 列表写法（推荐）：
+#     arms_manager:
+#       - arm-doc-distiller: true
+#       - arm-log-processor: false
+# - Map 键值写法：
+#     arms_manager:
+#       enabled: true # 可选的全局主开关，为 false 时直接禁用所有 Arm
+#       arm-doc-distiller: true
+#       arm-log-processor: false
+arms_manager:
+  - arm-doc-distiller: true
+  - arm-log-processor: false
+  - arm-weather: true
+
+# ------------------------------------------------------------------------------
+# 10. 声明的八爪触手负载定义 (Declared Octo-Arm Workloads)
+# ------------------------------------------------------------------------------
+# 定义系统支持的所有 Arm 规格参数，无需在内部再配置冗余的二级开关：
+arms:
+  # 文档分析与行动项提取常驻 Arm (Go 原生实现)
+  arm-doc-distiller:
+    driver: "doc_distiller"
+    manifest_path: "pkg/arms/doc_distiller/arm.yaml"
+    replicas: 1
+    worker_image: "octpex/arm-doc-distiller:latest"
+    slm_profile: "qwen2.5-1.5b" # 关联 slm_catalog 中的端侧模型，若填 "none" 代表纯规则无模型
+    capability_tags:
+      - "analyze-document"
+      - "extract-action-items"
+      - "distill-document"
+    hardware_tier: "TIER_0_CPU_EDGE"
+    endpoint: "local://arm-doc-distiller"
+
+  # AIOps 日志汇聚与监控指标处理 Arm (Python / Go 原生实现)
+  arm-log-processor:
+    driver: "log_processor"
+    replicas: 0
+    worker_image: "octpex/arm-log-processor:latest"
+    slm_profile: "none" # 纯确定性 Level 0 过滤，无需端侧小模型 Sidecar
+    capability_tags:
+      - "process-logs"
+      - "distill-telemetry"
+    hardware_tier: "TIER_0_CPU_EDGE"
+    endpoint: "local://arm-log-processor"
+
+  # 气象与外部工具 MCP 标准协议 Arm (Python Bridge 进程)
+  arm-weather:
+    driver: "weather"
+    replicas: 1
+    worker_image: "octpex/arm-weather:latest"
+    slm_profile: "none"
+    capability_tags:
+      - "get_current_temperature"
+    hardware_tier: "TIER_0_CPU_EDGE"
+    endpoint: "http://127.0.0.1:8081"

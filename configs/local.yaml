@@ -31,3 +31,38 @@ sandbox:
   memory_limit_mb: 256
   timeout_ms: 5000
   network_isolated: true
+
+# Multi-SLM Catalog (Edge Ganglion Sidecars)
+slm_catalog:
+  default_slm: "qwen3.5-4b"
+  profiles:
+    qwen3.5-4b:
+      engine: "ollama"
+      model: "qwen3.5:4b"
+      port: 11434
+    qwen2.5-1.5b:
+      engine: "ollama"
+      model: "qwen2.5:1.5b"
+      port: 11434
+
+# Edge Arms Activation Manager (Single-Tier Master Switch)
+# arms_manager is the unified switch controlling which arms are mounted.
+# Whitelist semantics: if arms_manager lists switches, any arm not listed defaults to false.
+# If arms_manager is omitted, all declared arms default to active.
+arms_manager:
+  - arm-doc-distiller: true
+  - arm-log-processor: false
+
+# Declared Octo-Arm Workloads (Config-driven mounting)
+arms:
+  arm-doc-distiller:
+    driver: "doc_distiller"
+    manifest_path: "pkg/arms/doc_distiller/arm.yaml"
+    replicas: 1
+    slm_profile: "qwen3.5-4b"
+    hardware_tier: "TIER_0_CPU_EDGE"
+  arm-log-processor:
+    driver: "log_processor"
+    replicas: 1
+    slm_profile: "none"
+    hardware_tier: "TIER_0_CPU_EDGE"

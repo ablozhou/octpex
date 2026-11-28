@@ -20,7 +20,66 @@ type Config struct {
 	Sandbox      SandboxConfig                `json:"sandbox"`
 	LLMProviders map[string]LLMProviderConfig `json:"llm_providers,omitempty"`
 	SLMCatalog   SLMCatalogConfig             `json:"slm_catalog,omitempty"`
+	ArmsManager  ArmsManagerConfig            `json:"arms_manager,omitempty"`
 	Arms         map[string]ArmWorkloadConfig `json:"arms,omitempty"`
+}
+
+// ArmsManagerConfig provides top-level orchestration controls for edge arms.
+// Accepts:
+// 1. List of key-value toggles:
+//    arms_manager:
+//      - arm-doc-distiller: true
+//      - arm-log-processor: false
+// 2. Map of key-value toggles:
+//    arms_manager:
+//      arm-doc-distiller: true
+//      arm-log-processor: false
+// If an arm is not explicitly listed, it defaults to true.
+type ArmsManagerConfig struct {
+	MasterEnabled *bool           `json:"enabled,omitempty"`
+	Switches      map[string]bool `json:"switches,omitempty"`
+}
+
+func (a *ArmsManagerConfig) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || string(data) == "null" {
+		return nil
+	}
+	if a.Switches == nil {
+		a.Switches = make(map[string]bool)
+	}
+
+	// Format 1: List of maps (e.g. [{"arm-doc-distiller": true}, {"arm-log-processor": false}])
+	var listItems []map[string]any
+	if err := json.Unmarshal(data, &listItems); err == nil {
+		for _, item := range listItems {
+			for k, v := range item {
+				if b, ok := v.(bool); ok {
+					a.Switches[k] = b
+				}
+			}
+		}
+		return nil
+	}
+
+	// Format 2: Direct map (e.g. {"arm-doc-distiller": true, "arm-log-processor": false})
+	var rawMap map[string]any
+	if err := json.Unmarshal(data, &rawMap); err == nil {
+		for k, v := range rawMap {
+			if k == "enabled" {
+				if b, ok := v.(bool); ok {
+					a.MasterEnabled = &b
+				}
+				continue
+			}
+			if b, ok := v.(bool); ok {
+				a.Switches[k] = b
+			}
+		}
+		return nil
+	}
+
+	return nil
 }
 
 // LLMProviderConfig defines credentials and parameters for a frontier LLM provider.
@@ -37,11 +96,33 @@ type LLMProviderConfig struct {
 type SLMProfileConfig struct {
 	Engine       string         `json:"engine"` // "ollama", "llama.cpp", "vllm"
 	Image        string         `json:"image"`
+	BaseURL      string         `json:"base_url,omitempty"`
+	Endpoint     string         `json:"endpoint,omitempty"`
+	Host         string         `json:"host,omitempty"`
 	Model        string         `json:"model"`
 	Port         int            `json:"port"` // Default: 11434
 	ContextLimit int            `json:"context_limit"`
 	Resources    map[string]any `json:"resources,omitempty"`
 	Purpose      string         `json:"purpose"`
+}
+
+// ResolveBaseURL determines the HTTP endpoint for this SLM profile from configuration.
+func (p SLMProfileConfig) ResolveBaseURL() string {
+	if p.BaseURL != "" {
+		return p.BaseURL
+	}
+	if p.Endpoint != "" {
+		return p.Endpoint
+	}
+	host := p.Host
+	if host == "" {
+		host = "localhost"
+	}
+	port := p.Port
+	if port <= 0 {
+		port = 11434
+	}
+	return fmt.Sprintf("http://%s:%d", host, port)
 }
 
 // SLMCatalogConfig manages the pool of local SLM profiles and sets the default fallback.
@@ -52,12 +133,68 @@ type SLMCatalogConfig struct {
 
 // ArmWorkloadConfig defines an edge Octo-Arm worker deployment in Kubernetes or local daemon.
 type ArmWorkloadConfig struct {
+	Enabled        *bool    `json:"enabled,omitempty"`
+	Driver         string   `json:"driver,omitempty"`
+	InstanceID     string   `json:"instance_id,omitempty"`
+	ManifestPath   string   `json:"manifest_path,omitempty"`
 	Replicas       int      `json:"replicas"`
 	WorkerImage    string   `json:"worker_image"`
 	SLMProfile     string   `json:"slm_profile"` // e.g. "qwen2.5-coder-1.5b", empty for default_slm, or "none"
 	CapabilityTags []string `json:"capability_tags"`
 	HardwareTier   string   `json:"hardware_tier"`
 	Endpoint       string   `json:"endpoint"`
+}
+
+// IsDistributed returns true if any substrate, bus, or registry component is non-in-memory.
+// Profile names (e.g. 'local', 'cluster', 'k8s') are human-readable labels; system distribution
+// is determined by the underlying topology components configured.
+func (c *Config) IsDistributed() bool {
+	return (c.Ring.RegistryType != "" && c.Ring.RegistryType != "in_memory") ||
+		(c.Bus.Type != "" && c.Bus.Type != "in_memory") ||
+		(c.Substrate.Type != "" && c.Substrate.Type != "in_memory")
+}
+
+// IsEnabled checks whether this arm workload is active at Tier 2.
+// If 'enabled' is explicitly specified (*a.Enabled), it takes that value.
+// If omitted, the workload is active if replicas > 0 (replicas == 0 considered inactive).
+func (a ArmWorkloadConfig) IsEnabled() bool {
+	if a.Enabled != nil {
+		return *a.Enabled
+	}
+	return a.Replicas > 0
+}
+
+func boolPtr(b bool) *bool {
+	return &b
+}
+
+// IsArmActive evaluates whether an arm workload is active.
+// With the unified single-tier switch architecture:
+// arms_manager is the authoritative single switch controlling arm activation:
+// - If master switch (arms_manager.enabled) is explicitly false, all arms evaluate to false.
+// - If arms_manager lists switches (len(Switches) > 0), an arm is active if and only if
+//   it is explicitly listed as true (whitelist semantics). Any unlisted arm defaults to false.
+// - If arms_manager is omitted or empty, declared workloads default to active (using arm.IsEnabled() fallback).
+// Workloads declared under arms: specify execution parameters without needing redundant enabled switches.
+func (c *Config) IsArmActive(armName string) bool {
+	// Master Switch override (if explicitly false, all arms disabled)
+	if c.ArmsManager.MasterEnabled != nil && !*c.ArmsManager.MasterEnabled {
+		return false
+	}
+
+	arm, exists := c.Arms[armName]
+	if !exists {
+		return false
+	}
+
+	// Single-tier switch: arms_manager is authoritative when configured
+	if len(c.ArmsManager.Switches) > 0 {
+		enabled, listed := c.ArmsManager.Switches[armName]
+		return listed && enabled
+	}
+
+	// Fallback when arms_manager is omitted: default to active if arm is declared
+	return arm.IsEnabled()
 }
 
 // ResolveSLMForArm returns the SLMProfileConfig assigned to a given arm workload.
@@ -101,13 +238,14 @@ func (c *Config) ResolveSLMForArm(armName string) (*SLMProfileConfig, error) {
 }
 
 type BrainConfig struct {
-	MaxParallelTasks    int           `json:"max_parallel_tasks"`
-	EscalationTimeoutMs time.Duration `json:"escalation_timeout_ms"`
-	FrontierProvider    string        `json:"frontier_provider"`
-	FrontierBaseURL     string        `json:"frontier_base_url"`
-	FrontierModel       string        `json:"frontier_model"`
-	FrontierAPIKeyEnv   string        `json:"frontier_api_key_env"`
-	FrontierTemperature float64       `json:"frontier_temperature"`
+	MaxParallelTasks          int           `json:"max_parallel_tasks"`
+	EscalationTimeoutMs       time.Duration `json:"escalation_timeout_ms"`
+	FrontierProvider          string        `json:"frontier_provider"`
+	FrontierBaseURL           string        `json:"frontier_base_url"`
+	FrontierModel             string        `json:"frontier_model"`
+	FrontierAPIKeyEnv         string        `json:"frontier_api_key_env"`
+	FrontierTemperature       float64       `json:"frontier_temperature"`
+	DefaultFallbackCapability string        `json:"default_fallback_capability,omitempty"`
 }
 
 type RingConfig struct {
@@ -148,10 +286,6 @@ func DefaultLocalConfig() *Config {
 		Brain: BrainConfig{
 			MaxParallelTasks:    4,
 			EscalationTimeoutMs: 10 * time.Second,
-			FrontierProvider:    "ollama",
-			FrontierBaseURL:     "http://localhost:11434",
-			FrontierModel:       "qwen2.5-coder:7b",
-			FrontierTemperature: 0.1,
 		},
 		Ring: RingConfig{
 			RegistryType:  "in_memory",
@@ -175,6 +309,9 @@ func DefaultLocalConfig() *Config {
 			Timeout:         5 * time.Second,
 			NetworkIsolated: true,
 		},
+		ArmsManager: ArmsManagerConfig{
+			Switches: make(map[string]bool),
+		},
 	}
 }
 
@@ -185,10 +322,6 @@ func DefaultClusterConfig() *Config {
 		Brain: BrainConfig{
 			MaxParallelTasks:    32,
 			EscalationTimeoutMs: 30 * time.Second,
-			FrontierProvider:    "gemini",
-			FrontierBaseURL:     "https://generativelanguage.googleapis.com/v1beta/openai",
-			FrontierModel:       "gemini-1.5-pro",
-			FrontierTemperature: 0.2,
 		},
 		Ring: RingConfig{
 			RegistryType:    "etcd",
@@ -216,6 +349,9 @@ func DefaultClusterConfig() *Config {
 			Timeout:         10 * time.Second,
 			NetworkIsolated: true,
 		},
+		ArmsManager: ArmsManagerConfig{
+			Switches: make(map[string]bool),
+		},
 	}
 }
 
@@ -234,12 +370,11 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, err
 	}
 	cfg := DefaultLocalConfig()
-	switch header.Profile {
-	case "", "local":
-	case "cluster":
+	if header.Profile == "cluster" {
 		cfg = DefaultClusterConfig()
-	default:
-		return nil, fmt.Errorf("unknown profile %q", header.Profile)
+	}
+	if header.Profile != "" {
+		cfg.Profile = header.Profile
 	}
 	var file struct {
 		Profile          string
@@ -275,6 +410,7 @@ func LoadConfig(path string) (*Config, error) {
 		}
 		LLMProviders map[string]LLMProviderConfig `json:"llm_providers"`
 		SLMCatalog   *SLMCatalogConfig            `json:"slm_catalog"`
+		ArmsManager  *ArmsManagerConfig           `json:"arms_manager"`
 		Arms         map[string]ArmWorkloadConfig `json:"arms"`
 	}
 	file.Brain.BrainConfig = cfg.Brain
@@ -340,6 +476,9 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if file.SLMCatalog != nil {
 		cfg.SLMCatalog = *file.SLMCatalog
+	}
+	if file.ArmsManager != nil {
+		cfg.ArmsManager = *file.ArmsManager
 	}
 	if file.Arms != nil {
 		cfg.Arms = file.Arms

@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
+	"octpex/pkg/brain"
 	"octpex/pkg/bus"
 	"octpex/pkg/protocol"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -21,8 +26,9 @@ import (
 
 // ServerConfig defines network parameters for the HTTP dashboard.
 type ServerConfig struct {
-	TLS  *tls.Config `json:"-"`
-	Port int         `json:"port"` // Default: 8080
+	TLS                       *tls.Config `json:"-"`
+	Port                      int         `json:"port"` // Default: 8080
+	DefaultFallbackCapability string      `json:"default_fallback_capability,omitempty"`
 }
 
 // SystemEvent represents a real-time event broadcast over SSE.
@@ -48,6 +54,7 @@ type HTTPServer struct {
 	registry    Topology
 	substrate   substrate.DataSubstrateSPI
 	finops      *telemetry.FinOpsCollector
+	frontier    *brain.FrontierClient
 	httpSrv     *http.Server
 	subscribers map[chan SystemEvent]bool
 	eventsMu    sync.RWMutex
@@ -265,6 +272,8 @@ func (s *HTTPServer) handleDispatch(w http.ResponseWriter, r *http.Request) {
 		env.Security.AllowMutation = false
 	}
 
+	normalizeEnvelopePaths(env.Parameters)
+
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
@@ -409,6 +418,13 @@ func (s *HTTPServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"status": "ACK", "arm_id": hb.ArmID})
 }
 
+// SetFrontierClient injects a frontier LLM client for central brain reasoning.
+func (s *HTTPServer) SetFrontierClient(fc *brain.FrontierClient) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.frontier = fc
+}
+
 func (s *HTTPServer) handleChat(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -428,66 +444,18 @@ func (s *HTTPServer) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetCap := "distill-telemetry"
-	params := map[string]any{}
-	textLower := strings.ToLower(userText)
+	targetCap, params := parseChatCommand(userText, s.registry, s.config.DefaultFallbackCapability)
 
-	if strings.Contains(textLower, "weather") || strings.Contains(textLower, "temp") {
-		targetCap = "get_current_temperature"
-		loc := ""
-		unit := "c"
-
-		// Dynamic entity extraction: strip conversational prefixes and suffixes
-		cleaned := userText
-		prefixes := []string{
-			"what is the weather in", "what is the temperature in", "weather in", "weather for",
-			"temperature in", "temperature of", "check weather for", "check weather in",
-			"tell me the weather in", "get weather for", "get weather in", "weather", "temp",
-		}
-		for _, prefix := range prefixes {
-			if strings.HasPrefix(strings.ToLower(cleaned), prefix) {
-				cleaned = strings.TrimSpace(cleaned[len(prefix):])
-				break
-			}
-		}
-		suffixes := []string{
-			"weather", "temperature", "forecast", "temp",
-		}
-		for _, suffix := range suffixes {
-			if strings.HasSuffix(strings.ToLower(cleaned), suffix) {
-				cleaned = strings.TrimSpace(cleaned[:len(cleaned)-len(suffix)])
-				break
-			}
-		}
-		cleaned = strings.TrimSpace(cleaned)
-
-		if cleaned == "" {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"role":  "assistant",
-				"reply": "No specific query location detected. Which city or region would you like to check? (e.g. 'Washington', 'Beijing', 'London', or 'Paris').",
-			})
-			return
-		}
-
-		// The location entity is passed directly to the arm, where the model-driven
-		// Geographic Disambiguation skill dynamically resolves it using world knowledge.
-		loc = cleaned
-
-		if strings.Contains(textLower, "dual") {
-			unit = "d"
-		} else if strings.Contains(textLower, "fahrenheit") || strings.Contains(textLower, "°f") {
-			unit = "f"
-		}
-		params["location"] = loc
-		params["unit"] = unit
-	} else if strings.Contains(textLower, "telemetry") {
-		targetCap = "distill-telemetry"
-		params["metric"] = "latency"
-		params["window"] = "5m"
-	} else {
-		// If capability tag is typed bare
-		targetCap = userText
+	// If no specific edge arm capability was matched, Central Brain handles directly
+	if targetCap == "" {
+		replyText := s.brainDirectReply(r.Context(), userText)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"role":                  "assistant",
+			"reply":                 replyText,
+			"dispatched_capability": "central-brain",
+		})
+		return
 	}
 
 	env := protocol.NewEnvelope(
@@ -501,16 +469,13 @@ func (s *HTTPServer) handleChat(w http.ResponseWriter, r *http.Request) {
 	env.TargetCapability = targetCap
 	env.Parameters = params
 
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
 	result, err := s.bus.Publish(ctx, env)
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		replyText := fmt.Sprintf("Task dispatch failed: %v\n(Hint: Ensure an arm subscribing to '%s' capability is running and registered)", err, targetCap)
-		if strings.Contains(err.Error(), "unreachable") || strings.Contains(err.Error(), "ConnectionError") {
-			replyText = fmt.Sprintf("Meteorological query failed (external network unreachable):\n%v\n\nNote: Adhering to zero-trust principles, fake dummy fallbacks are rejected. For offline testing, set OCTPEX_ALLOW_OFFLINE_SIMULATION=1 to activate explicit offline simulation mode.", err)
-		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"role":  "assistant",
 			"reply": replyText,
@@ -519,43 +484,7 @@ func (s *HTTPServer) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	replyText := fmt.Sprintf("Execution succeeded (Status: %s). Output:\n%s", result.Status, result.OutputMessage)
-	if targetCap == "get_current_temperature" {
-		var wData struct {
-			Location           string  `json:"location"`
-			QueryTarget        string  `json:"query_target"`
-			CanonicalName      string  `json:"canonical_name"`
-			ProvinceOrState    string  `json:"province_or_state"`
-			Country            string  `json:"country"`
-			DisambiguationNote string  `json:"disambiguation_note"`
-			Display            string  `json:"display"`
-			Condition          string  `json:"condition"`
-			Humidity           int     `json:"humidity"`
-			WindKMH            float64 `json:"wind_kmh"`
-			IsSimulated        bool    `json:"is_simulated"`
-			DataSource         string  `json:"data_source"`
-		}
-		if json.Unmarshal([]byte(result.OutputMessage), &wData) == nil && (wData.Location != "" || wData.CanonicalName != "") {
-			targetName := wData.Location
-			if wData.CanonicalName != "" {
-				targetName = wData.CanonicalName
-			}
-			adminHierarchy := ""
-			if wData.ProvinceOrState != "" && wData.Country != "" {
-				adminHierarchy = fmt.Sprintf("\n- Administrative Hierarchy: %s | Country: %s", wData.ProvinceOrState, wData.Country)
-			}
-			disambig := ""
-			if wData.DisambiguationNote != "" {
-				disambig = fmt.Sprintf("\n- Normalization & Disambiguation: %s", wData.DisambiguationNote)
-			}
-			simNote := ""
-			if wData.IsSimulated {
-				simNote = "\n- Data Origin: [Offline Simulation - No External Connectivity]"
-			}
-			replyText = fmt.Sprintf("Current meteorological observations for [%s]:%s%s\n- Temperature: %s\n- Condition: %s\n- Relative Humidity: %d%% | Wind Speed: %.1f km/h%s",
-				targetName, adminHierarchy, disambig, wData.Display, wData.Condition, wData.Humidity, wData.WindKMH, simNote)
-		}
-	}
+	replyText := formatStepReply(result, targetCap)
 
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"role":                  "assistant",
@@ -566,332 +495,334 @@ func (s *HTTPServer) handleChat(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *HTTPServer) handleIndex(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(dashboardHTML))
+// brainDirectReply handles user requests directly in Central Brain when no edge arm capability was targeted.
+func (s *HTTPServer) brainDirectReply(ctx context.Context, userText string) string {
+	s.mu.RLock()
+	fc := s.frontier
+	s.mu.RUnlock()
+
+	if fc != nil {
+		sysPrompt := "You are Octo-Brain, the central cognitive orchestrator in the Octpex distributed multi-agent system. " +
+			"The user's query did not target any specific edge arm capability. " +
+			"Provide a concise, helpful answer and guide the user on how to interact with the system."
+		if reply, _, err := fc.Complete(ctx, sysPrompt, userText, 0.3); err == nil && strings.TrimSpace(reply) != "" {
+			return reply
+		}
+	}
+
+	var sb strings.Builder
+	sb.WriteString("I am Octo-Brain, the central cognitive orchestrator.\n\n")
+	sb.WriteString(fmt.Sprintf("Your input (\"%s\") does not match any registered edge arm capability.\n\n", userText))
+
+	var activeArms []*protocol.ArmManifest
+	if s.registry != nil {
+		activeArms = s.registry.ListHealthyArms()
+	}
+
+	if len(activeArms) == 0 {
+		sb.WriteString("Notice: There are currently no active arm workers registered in the nerve ring.\n")
+		sb.WriteString("To enable capabilities, declare arms in your configuration file or launch external arm workers.")
+	} else {
+		sb.WriteString("Currently available edge arm capabilities in the mesh:\n")
+		for _, arm := range activeArms {
+			sb.WriteString(fmt.Sprintf("• [%s] %s\n", arm.ArmID, arm.RoleName))
+			for _, capTag := range arm.CapabilityTags {
+				sb.WriteString(fmt.Sprintf("   - Capability: /%s\n", capTag))
+			}
+			for _, sk := range arm.Skills {
+				sb.WriteString(fmt.Sprintf("   - Skill: %s\n", sk.Name))
+			}
+		}
+		sb.WriteString("\nUsage Hint:\n")
+		sb.WriteString("- Invoke a capability directly using a slash command: /<capability> [parameters]\n")
+		sb.WriteString("- Pass structured flags (e.g. -path <file>, -dir <directory>, -url <link>, -uri sub://<session>/<key>)\n")
+		sb.WriteString("- Or include domain keywords matching registered capabilities.")
+	}
+
+	return sb.String()
 }
 
-const dashboardHTML = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>Octpex - Biomimetic Agent Nervous System Dashboard</title>
-  <style>
-    :root {
-      --bg: #0d1117;
-      --card-bg: #161b22;
-      --border: #30363d;
-      --text: #c9d1d9;
-      --accent: #58a6ff;
-      --green: #3fb950;
-      --purple: #bc8cff;
-      --orange: #f0883e;
-      --btn-blue: #238636;
-      --btn-hover: #2ea043;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
-    body { background-color: var(--bg); color: var(--text); padding: 24px; }
-    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px; }
-    h1 { font-size: 20px; font-weight: 600; color: #fff; display: flex; align-items: center; gap: 8px; }
-    .badge { background: #238636; color: #fff; font-size: 11px; padding: 2px 8px; border-radius: 12px; font-weight: bold; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-bottom: 24px; }
-    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
-    .card-title { font-size: 13px; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; }
-    .card-value { font-size: 24px; font-weight: 700; color: #fff; }
-    .card-sub { font-size: 12px; color: var(--green); margin-top: 4px; }
-    
-    .topology { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 24px; margin-bottom: 24px; }
-    .tier-title { font-size: 14px; font-weight: 600; color: var(--accent); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
-    .box { border: 1px solid var(--border); border-radius: 6px; padding: 12px; margin-bottom: 16px; background: #0d1117; }
-    .arms-container { display: flex; gap: 16px; overflow-x: auto; padding-top: 8px; }
-    .arm-card { flex: 1; min-width: 280px; border: 1px solid var(--border); border-radius: 6px; padding: 14px; background: #161b22; display: flex; flex-direction: column; gap: 8px; }
-    .arm-header { display: flex; justify-content: space-between; align-items: center; }
-    .arm-name { font-weight: 600; color: #fff; font-size: 14px; }
-    .arm-status { font-size: 11px; color: var(--green); font-weight: 600; display: flex; align-items: center; gap: 4px; }
-    .arm-status::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
-    .arm-role { font-size: 12px; color: #8b949e; }
-    .arm-endpoint { font-size: 11px; color: var(--purple); font-family: monospace; }
-    .tags { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
-    .tag { font-size: 11px; background: #21262d; border: 1px solid var(--border); padding: 2px 8px; border-radius: 4px; color: var(--accent); font-family: monospace; }
-    .empty-arms { color: #8b949e; font-size: 13px; font-style: italic; padding: 16px; border: 1px dashed var(--border); border-radius: 6px; width: 100%; text-align: center; }
+// parseChatCommand parses user input dynamically without hardcoding specific arm capabilities.
+// It supports:
+// 1. Bracket syntax: {-key value} or {-key=value} (e.g. {-doc ./plan}, {-dir ./docs})
+// 2. Standard CLI flags: -key value or --key=value
+// 3. Slash commands: /capability-name [flags]
+// 4. Registry-driven capability matching against active arms.
+// 5. Optional config-driven fallback (only if explicitly set in configuration, never hardcoded).
+func parseChatCommand(userText string, topology Topology, defaultFallback ...string) (string, map[string]any) {
+	params := make(map[string]any)
 
-    /* Biomimetic Dialogue Panel */
-    .chat-panel { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 24px; }
-    .chat-history { background: #0d1117; border: 1px solid var(--border); border-radius: 6px; height: 320px; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-    .msg { max-width: 85%; padding: 10px 14px; border-radius: 8px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
-    .msg-user { align-self: flex-end; background: #1f6feb; color: #fff; border-bottom-right-radius: 2px; }
-    .msg-assistant { align-self: flex-start; background: #21262d; border: 1px solid var(--border); color: #c9d1d9; border-bottom-left-radius: 2px; }
-    .msg-meta { font-size: 11px; color: #8b949e; margin-top: 4px; }
-    .chat-chips { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-    .chip { background: #21262d; border: 1px solid var(--border); color: #8b949e; font-size: 12px; padding: 4px 10px; border-radius: 14px; cursor: pointer; transition: all 0.2s; }
-    .chip:hover { color: #fff; border-color: var(--accent); background: #30363d; }
-    .chat-input-bar { display: flex; gap: 8px; margin-top: 12px; }
-    input[type="text"] { flex: 1; background: #0d1117; border: 1px solid var(--border); color: #fff; padding: 10px 14px; border-radius: 6px; font-size: 13px; outline: none; }
-    input[type="text"]:focus { border-color: var(--accent); }
-    button { background: var(--btn-blue); border: none; color: #fff; padding: 10px 20px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; transition: background 0.2s; }
-    button:hover { background: var(--btn-hover); }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
+	// 1. Parse bracket tags: {-key value} or {-key=value}
+	bracketRegex := regexp.MustCompile(`\{[-]{1,2}([a-zA-Z0-9_-]+)(?:[:=\s]+)([^}]+)\}`)
+	for _, m := range bracketRegex.FindAllStringSubmatch(userText, -1) {
+		k := normalizeParamKey(m[1])
+		v := strings.TrimSpace(m[2])
+		params[k] = v
+	}
+	cleaned := bracketRegex.ReplaceAllString(userText, " ")
 
-    .dispatch-box { display: flex; gap: 8px; margin-top: 16px; }
-    #output { margin-top: 12px; font-family: monospace; font-size: 12px; color: var(--accent); white-space: pre-wrap; background: #0d1117; padding: 12px; border-radius: 6px; border: 1px solid var(--border); display: none; }
-  </style>
-</head>
-<body>
-  <header>
-    <h1>Octpex Biomimetic Agent Nervous System <span class="badge">LIVE KERNEL</span></h1>
-    <div style="font-size: 13px; color: #8b949e;">Multi-Tier Autonomous Runtime Topology</div>
-  </header>
+	// 2. Parse standard CLI flags: -key value or --key=value
+	flagRegex := regexp.MustCompile(`(?:\s+|^)[-]{1,2}([a-zA-Z0-9_-]+)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s]+))`)
+	for _, m := range flagRegex.FindAllStringSubmatch(cleaned, -1) {
+		k := normalizeParamKey(m[1])
+		v := m[4]
+		if m[2] != "" {
+			v = m[2]
+		} else if m[3] != "" {
+			v = m[3]
+		}
+		v = strings.TrimSpace(v)
+		if strings.HasPrefix(v, "-") {
+			continue
+		}
+		if _, exists := params[k]; !exists {
+			params[k] = v
+		}
+	}
+	cleaned = flagRegex.ReplaceAllString(cleaned, " ")
+	cleaned = strings.TrimSpace(cleaned)
 
-  <div class="grid">
-    <div class="card">
-      <div class="card-title">Edge Decoupling Ratio</div>
-      <div class="card-value" id="val-decoupling">0%</div>
-      <div class="card-sub">Share of completed and escalated tasks</div>
-    </div>
-    <div class="card">
-      <div class="card-title">Estimated Cloud Tokens Saved</div>
-      <div class="card-value" id="val-tokens">0</div>
-      <div class="card-sub">vs. Commercial Frontier Baseline</div>
-    </div>
-    <div class="card">
-      <div class="card-title">Estimated Cost Savings</div>
-      <div class="card-value" id="val-cost">$0.00 USD</div>
-      <div class="card-sub">Estimated against 1,500 cloud tokens per resolved task</div>
-    </div>
-    <div class="card">
-      <div class="card-title">Active Octo-Arms</div>
-      <div class="card-value" id="val-arms">0</div>
-      <div class="card-sub">Workers with a current heartbeat</div>
-    </div>
-  </div>
+	var activeArms []*protocol.ArmManifest
+	if topology != nil {
+		activeArms = topology.ListHealthyArms()
+	}
 
-  <!-- Biomimetic Dialogue Panel (Chat Box) -->
-  <div class="chat-panel">
-    <div class="tier-title" style="display: flex; justify-content: space-between; align-items: center;">
-      <span>Interactive Biomimetic Dialogue / Task Delegation</span>
-      <span style="font-size: 12px; color: #8b949e; text-transform: none; font-weight: normal;">Route: POST /api/v1/chat</span>
-    </div>
-    <div class="chat-history" id="chat-history">
-      <div class="msg msg-assistant">
-        Hello, I am Octpex Distributed Agent.
-        <div class="msg-meta">System Ready • Central Brain Listening</div>
-      </div>
-    </div>
-    <div class="chat-chips">
-      <span class="chip" onclick="fillAndSend('Weather in Beijing')">Beijing Temperature</span>
-      <span class="chip" onclick="fillAndSend('Weather in Tokyo in dual unit')">Tokyo Weather (Dual)</span>
-      <span class="chip" onclick="fillAndSend('Weather in Paris')">Paris Weather</span>
-      <span class="chip" onclick="fillAndSend('Weather in Washington')">Washington Weather</span>
-      <span class="chip" onclick="fillAndSend('distill-telemetry')">Telemetry (distill-telemetry)</span>
-    </div>
-    <div class="chat-input-bar">
-      <input type="text" id="chat-input" placeholder="Enter natural language command (e.g. 'Weather in Beijing' or 'distill-telemetry')..." onkeydown="if(event.key==='Enter') sendChatMessage()">
-      <button id="chat-send-btn" onclick="sendChatMessage()">Send</button>
-    </div>
-  </div>
+	targetCap := ""
+	textLower := strings.ToLower(cleaned)
 
-  <div class="topology">
-    <div class="tier-title">1. OCTO-BRAIN (Central Frontier Reasoning & Global Orchestrator)</div>
-    <div class="box">
-      <div style="font-size: 13px;"><strong>Frontier Model:</strong> OpenAI/Gemini/Claude REST Provider | <strong>Arbitration:</strong> Dynamic MCP Synthesizer & HITL Ready</div>
-    </div>
+	// 3. Check for explicit slash command: /capability
+	if strings.HasPrefix(cleaned, "/") {
+		parts := strings.Fields(strings.TrimPrefix(cleaned, "/"))
+		if len(parts) > 0 {
+			cmd := parts[0]
+			for _, arm := range activeArms {
+				for _, capTag := range arm.CapabilityTags {
+					if strings.EqualFold(cmd, capTag) {
+						targetCap = capTag
+						break
+					}
+				}
+				if targetCap != "" {
+					break
+				}
+			}
+			if targetCap == "" {
+				targetCap = cmd
+			}
+			cleaned = strings.TrimSpace(strings.TrimPrefix(cleaned, "/"+cmd))
+		}
+	}
 
-    <div class="tier-title">2. BASAL NERVE RING (Shared Data Substrate & Tool Registry)</div>
-    <div class="box">
-      <div style="font-size: 13px;"><strong>Data Substrate:</strong> sub:// (Atomic CAS Versioning) | <strong>Dynamic Tool Box:</strong> AbloEx Pre-Admission AST Scanned</div>
-    </div>
+	// 4. Dynamic capability resolution matching against healthy arms and skills
+	if targetCap == "" {
+		for _, arm := range activeArms {
+			for _, capTag := range arm.CapabilityTags {
+				capNormalized := strings.ReplaceAll(strings.ToLower(capTag), "-", " ")
+				capNormalized = strings.ReplaceAll(capNormalized, "_", " ")
+				if strings.Contains(textLower, strings.ToLower(capTag)) || strings.Contains(textLower, capNormalized) {
+					targetCap = capTag
+					break
+				}
+			}
+			if targetCap != "" {
+				break
+			}
 
-    <div class="tier-title">3. OCTO-ARMS MESH (Horizontal Tentacles & Edge Ganglia)</div>
-    <div class="arms-container" id="arms-mesh">
-      <div class="empty-arms">Discovering registered arms...</div>
-    </div>
+			for _, skill := range arm.Skills {
+				skillNorm := strings.ReplaceAll(strings.ToLower(skill.ID), "_", " ")
+				nameNorm := strings.ToLower(skill.Name)
+				if strings.Contains(textLower, skillNorm) || strings.Contains(textLower, nameNorm) {
+					if len(arm.CapabilityTags) > 0 {
+						targetCap = arm.CapabilityTags[0]
+						break
+					}
+				}
+			}
+			if targetCap != "" {
+				break
+			}
+		}
+	}
 
-    <div style="margin-top: 24px;">
-      <div class="tier-title">Dispatch Raw Envelope to Nervous Bus</div>
-      <div class="dispatch-box">
-        <input type="text" id="target-cap" value="get_current_temperature" placeholder="Target Capability (e.g. get_current_temperature)">
-        <button onclick="dispatchTask()">Dispatch Raw Envelope</button>
-      </div>
-      <div id="output"></div>
-    </div>
+	// 5. Natural language target extraction:
+	// Priority 1: Explicit protocol prefixes (sub://, http://, https://, file://) are evaluated first.
+	// Priority 2: OS filesystem dynamic inspection (os.Stat) to differentiate directories from files,
+	//             supporting extensionless files/directories dynamically without hardcoded names.
+	if _, hasDir := params["dir"]; !hasDir {
+		if _, hasLegacyDir := params["directory"]; !hasLegacyDir {
+			if _, hasPath := params["path"]; !hasPath {
+				if _, hasURI := params["uri"]; !hasURI {
+					if _, hasURL := params["url"]; !hasURL {
+						for _, word := range strings.Fields(cleaned) {
+							cleanWord := strings.Trim(word, `"'`)
+							if cleanWord == "" {
+								continue
+							}
 
-    <div style="margin-top: 24px;">
-      <div class="tier-title" style="display: flex; justify-content: space-between; align-items: center;">
-        <span>Live Nervous Pulse Stream (SSE: /api/v1/events)</span>
-        <span style="font-size: 11px; color: var(--green); text-transform: none; font-weight: normal;">SSE STREAM</span>
-      </div>
-      <div id="event-feed" style="background: #0d1117; border: 1px solid var(--border); border-radius: 6px; padding: 12px; height: 160px; overflow-y: auto; font-family: monospace; font-size: 11px; display: flex; flex-direction: column; gap: 4px;">
-        <div style="color: #8b949e;">[System] Listening for real-time nervous envelope pulses...</div>
-      </div>
-    </div>
-  </div>
+							// 1. Explicit protocol schemes have top priority
+							if strings.HasPrefix(cleanWord, "sub://") {
+								params["uri"] = cleanWord
+								break
+							}
+							if strings.HasPrefix(cleanWord, "http://") || strings.HasPrefix(cleanWord, "https://") {
+								params["url"] = cleanWord
+								break
+							}
+							cleanWord, _ = strings.CutPrefix(cleanWord, "file://")
 
-  <script>
-    // 1. Real-time Server-Sent Events (SSE) Listener
-    try {
-      const evtSource = new EventSource('/api/v1/events');
-      evtSource.onmessage = function(e) {
-        try {
-          const data = JSON.parse(e.data);
-          const feed = document.getElementById('event-feed');
-          if (feed) {
-            const line = document.createElement('div');
-            const timeStr = new Date(data.timestamp || Date.now()).toLocaleTimeString();
-            line.textContent = '[' + timeStr + '] ' + (data.type || 'PULSE') + ' ' + (data.details || '');
-            feed.prepend(line);
-            if (feed.childNodes.length > 50) {
-              feed.removeChild(feed.lastChild);
-            }
-          }
-        } catch (err) {}
-      };
-    } catch (e) {
-      console.log('SSE connection error', e);
-    }
+							// 2. Direct filesystem stat check
+							if fi, err := os.Stat(cleanWord); err == nil {
+								if fi.IsDir() {
+									params["dir"] = cleanWord
+								} else {
+									params["path"] = cleanWord
+								}
+								break
+							}
 
-    // 2. Topology and FinOps Polling
-    async function refreshStats() {
-      try {
-        const topoRes = await fetch('/api/v1/topology');
-        const topo = await topoRes.json();
-        document.getElementById('val-arms').innerText = topo.arm_count ?? 0;
+							// 3. Relative path check against Central Brain CWD
+							if strings.HasPrefix(cleanWord, ".") || strings.ContainsAny(cleanWord, `/\`) {
+								if abs, err := filepath.Abs(cleanWord); err == nil {
+									if fi, statErr := os.Stat(abs); statErr == nil {
+										if fi.IsDir() {
+											params["dir"] = cleanWord
+										} else {
+											params["path"] = cleanWord
+										}
+										break
+									}
+								}
+								// Path syntax fallback if not existing yet on disk
+								if strings.HasSuffix(cleanWord, "/") || strings.HasSuffix(cleanWord, `\`) {
+									params["dir"] = cleanWord
+									break
+								} else if filepath.Ext(cleanWord) != "" {
+									params["path"] = cleanWord
+									break
+								} else {
+									params["dir"] = cleanWord
+									break
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 
-        const mesh = document.getElementById('arms-mesh');
-        if (!topo.active_arms || topo.active_arms.length === 0) {
-          mesh.innerHTML = '<div class="empty-arms">No external arms registered. Run <code>python examples/weather_mcp_arm/server.py 8081</code> in a terminal to register.</div>';
-        } else {
-          mesh.replaceChildren(...topo.active_arms.map(arm => {
-            const card = document.createElement('div');
-            card.className = 'arm-card';
-            
-            const header = document.createElement('div');
-            header.className = 'arm-header';
-            header.innerHTML = '<span class="arm-name">' + (arm.arm_id || 'Unknown Arm') + '</span><span class="arm-status">' + (arm.telemetry && arm.telemetry.status ? arm.telemetry.status : 'HEALTHY') + '</span>';
-            
-            const role = document.createElement('div');
-            role.className = 'arm-role';
-            role.innerText = arm.role_name || 'Edge Ganglion Worker';
+	// 6. Path and URI normalization: resolve relative filesystem paths against Central Brain gateway CWD.
+	normalizeEnvelopePaths(params)
 
-            const ep = document.createElement('div');
-            ep.className = 'arm-endpoint';
-            ep.innerText = 'Endpoint: ' + (arm.endpoint || 'Internal Bus');
+	// 7. Optional config-driven fallback (strictly from configuration, NEVER hardcoded)
+	if targetCap == "" && len(defaultFallback) > 0 && defaultFallback[0] != "" {
+		targetCap = defaultFallback[0]
+	}
 
-            const tags = document.createElement('div');
-            tags.className = 'tags';
-            (arm.capability_tags || []).forEach(t => {
-              const tag = document.createElement('span');
-              tag.className = 'tag';
-              tag.innerText = t;
-              tags.appendChild(tag);
-            });
+	// If no structured parameters, pass remaining text as msg
+	if len(params) == 0 && cleaned != "" {
+		params["msg"] = cleaned
+	}
 
-            if (arm.skills && arm.skills.length > 0) {
-              arm.skills.forEach(sk => {
-                const sTag = document.createElement('span');
-                sTag.className = 'tag';
-                sTag.style.borderColor = 'var(--purple)';
-                sTag.style.color = 'var(--purple)';
-                sTag.innerText = 'skill: ' + (sk.name || sk.id);
-                tags.appendChild(sTag);
-              });
-            }
+	return targetCap, params
+}
 
-            card.appendChild(header);
-            card.appendChild(role);
-            card.appendChild(ep);
-            card.appendChild(tags);
-            return card;
-          }));
-        }
+// normalizeEnvelopePaths converts any relative filesystem paths in parameters into absolute paths
+// based on Central Brain gateway CWD. CAS URIs (sub://) and remote URLs (http://, https://) remain unchanged.
+// For targets without extensions or with mismatched parameter keys, it inspects os.Stat to determine
+// whether the target is a directory before opening as a file.
+func normalizeEnvelopePaths(params map[string]any) {
+	if params == nil {
+		return
+	}
+	for _, key := range []string{"path", "dir", "directory", "file", "doc"} {
+		if val, exists := params[key].(string); exists && val != "" {
+			if strings.HasPrefix(val, "sub://") {
+				params["uri"] = val
+				delete(params, key)
+			} else if strings.HasPrefix(val, "http://") || strings.HasPrefix(val, "https://") {
+				params["url"] = val
+				delete(params, key)
+			} else {
+				cleanVal, _ := strings.CutPrefix(val, "file://")
+				absVal := cleanVal
+				if !filepath.IsAbs(cleanVal) {
+					if abs, err := filepath.Abs(cleanVal); err == nil {
+						absVal = abs
+					}
+				}
 
-        const finRes = await fetch('/api/v1/finops');
-        const fin = await finRes.json();
-        if (typeof fin.total_tasks === "number") {
-          document.getElementById('val-decoupling').innerText = (fin.edge_decoupling_ratio * 100).toFixed(1) + '%';
-          document.getElementById('val-tokens').innerText = (fin.estimated_tokens_saved || 0).toLocaleString();
-          document.getElementById('val-cost').innerText = '$' + (fin.estimated_cost_saved_usd || 0).toFixed(2) + ' USD';
-        }
-      } catch (e) {
-        console.log('Poll error', e);
-      }
-    }
-    refreshStats();
-    setInterval(refreshStats, 3000);
+				// Dynamically inspect target to classify as directory or file if it exists
+				if fi, err := os.Stat(absVal); err == nil {
+					delete(params, key)
+					if fi.IsDir() {
+						params["dir"] = absVal
+					} else {
+						params["path"] = absVal
+					}
+					continue
+				}
 
-    // 3. Interactive Dialogue (Chat) handler
-    function fillAndSend(text) {
-      document.getElementById('chat-input').value = text;
-      sendChatMessage();
-    }
+				delete(params, key)
+				if key == "directory" || key == "folder" || key == "doc" {
+					params["dir"] = absVal
+				} else {
+					params[key] = absVal
+				}
+			}
+		}
+	}
+}
 
-    async function sendChatMessage() {
-      const input = document.getElementById('chat-input');
-      const text = input.value.trim();
-      if (!text) return;
+// normalizeParamKey maps flag variants to standard compact parameter names.
+func normalizeParamKey(k string) string {
+	lower := strings.ToLower(k)
+	switch lower {
+	case "doc", "dir", "directory", "folder":
+		return "dir"
+	case "path", "file":
+		return "path"
+	case "uri":
+		return "uri"
+	case "loc", "location", "city":
+		return "loc"
+	case "u", "unit":
+		return "unit"
+	case "url", "link":
+		return "url"
+	case "msg", "text", "content", "prompt":
+		return "msg"
+	case "log", "logs":
+		return "log"
+	default:
+		return lower
+	}
+}
 
-      const history = document.getElementById('chat-history');
-      const sendBtn = document.getElementById('chat-send-btn');
+// formatStepReply formats the step result into a readable assistant message in a domain-agnostic manner.
+func formatStepReply(result *protocol.StepResult, targetCap string) string {
+	if result == nil {
+		return "Execution returned nil result."
+	}
+	output := strings.TrimSpace(result.OutputMessage)
+	if output == "" {
+		if result.Status == "SUCCESS" {
+			return fmt.Sprintf("Capability '%s' executed successfully (Status: SUCCESS).", targetCap)
+		}
+		return fmt.Sprintf("Execution completed with status: %s.", result.Status)
+	}
+	return output
+}
 
-      // Append user bubble
-      const userMsg = document.createElement('div');
-      userMsg.className = 'msg msg-user';
-      userMsg.textContent = text;
-      history.appendChild(userMsg);
-      input.value = '';
-      sendBtn.disabled = true;
-      sendBtn.innerText = 'Executing...';
-      history.scrollTop = history.scrollHeight;
+//go:embed web/index.html
+var defaultDashboardHTML []byte
 
-      // Append temporary loading assistant bubble
-      const assistantMsg = document.createElement('div');
-      assistantMsg.className = 'msg msg-assistant';
-      assistantMsg.innerHTML = '<span style="color:#8b949e;">Task dispatching over nervous bus and executing on arm...</span>';
-      history.appendChild(assistantMsg);
-      history.scrollTop = history.scrollHeight;
-
-      try {
-        const res = await fetch('/api/v1/chat', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ message: text })
-        });
-        const data = await res.json();
-        const reply = data.reply || (data.step_result ? data.step_result.output_message : JSON.stringify(data));
-        const meta = data.dispatched_capability ? ('Dispatched to: ' + data.dispatched_capability + ' (Envelope: ' + (data.envelope_id || '') + ')') : '';
-
-        assistantMsg.innerHTML = reply.replace(/\n/g, '<br>') + (meta ? '<div class="msg-meta">' + meta + '</div>' : '');
-      } catch (err) {
-        assistantMsg.innerHTML = '<span style="color:#f85149;">Request failed: ' + err + '</span>';
-      } finally {
-        sendBtn.disabled = false;
-        sendBtn.innerText = 'Send';
-        history.scrollTop = history.scrollHeight;
-      }
-    }
-
-    // 4. Raw Envelope Dispatcher
-    async function dispatchTask() {
-      const cap = document.getElementById('target-cap').value;
-      const out = document.getElementById('output');
-      out.style.display = 'block';
-      out.innerText = 'Dispatching envelope to ' + cap + '...';
-
-      try {
-        const res = await fetch('/api/v1/dispatch', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            plane: 'VERTICAL',
-            target_capability: cap,
-            parameters: { location: 'Beijing', unit: 'c', log: 'INFO ready\nWARN queue delay' }
-          })
-        });
-        const data = await res.json();
-        out.innerText = JSON.stringify(data, null, 2);
-      } catch (err) {
-        out.innerText = 'Dispatch failed: ' + err;
-      }
-    }
-  </script>
-</body>
-</html>`
+func (s *HTTPServer) handleIndex(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// If a custom or local file exists on disk, serve it dynamically (for development hot reload)
+	if diskContent, err := os.ReadFile("pkg/server/web/index.html"); err == nil {
+		_, _ = w.Write(diskContent)
+		return
+	}
+	_, _ = w.Write(defaultDashboardHTML)
+}

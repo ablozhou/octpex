@@ -77,9 +77,11 @@ def validate_weather_parameters(params: Dict[str, Any]) -> Tuple[bool, str]:
     if not isinstance(params, dict):
         return False, "Parameters must be a dictionary"
 
-    # Alias 'city' to 'location' if LLM generated 'city'
+    # Alias 'city' or 'loc' to 'location' if LLM generated 'city' or 'loc'
     if "location" not in params and "city" in params:
         params["location"] = params["city"]
+    if "location" not in params and "loc" in params:
+        params["location"] = params["loc"]
 
     if "location" not in params:
         return False, "Missing required parameter: 'location'"

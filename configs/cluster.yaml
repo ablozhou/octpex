@@ -84,6 +84,15 @@ slm_catalog:
       port: 11434
       purpose: "Complex multi-source reasoning & semantic data extraction"
 
+# Edge Arms Activation Manager (Single-Tier Master Switch)
+# arms_manager is the unified switch controlling which arms are mounted.
+# Whitelist semantics: if arms_manager lists switches, any arm not listed defaults to false.
+# If arms_manager is omitted, all declared arms default to active.
+arms_manager:
+  - code-patcher: true
+  - weather-arm: true
+  - metrics-filter: true
+
 # Octo-Arm Workload Declarations (Sidecar Auto-Injection)
 arms:
   code-patcher:
