@@ -1,0 +1,22 @@
+arm:
+  id: "arm-java-weather"
+  role_name: "Java Weather Query Arm"
+  runtime_adapter: "java-jdk"
+  hardware_tier: "TIER_0_CPU_EDGE"
+  endpoint: "http://127.0.0.1:8083"
+
+capabilities:
+  - name: "get_current_temperature"
+    description: "Returns current temperature and weather condition for a given city (unit: c, f, or dual)."
+    required_parameters:
+      - "location"
+    optional_parameters:
+      - "unit"
+
+skills:
+  - id: "weather_query_java"
+    name: "Weather Query (Java)"
+    category: "utility/weather"
+    parent_category: "utility"
+    description: "Queries current weather for a city in Celsius, Fahrenheit, or Dual mode."
+    file: "skills/weather_query/SKILL.md"

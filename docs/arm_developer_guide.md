@@ -58,11 +58,14 @@ Octpex skills strictly adhere to the **Anthropic Claude Tool Use & Skill Specifi
 Each arm maintains a `skills/` directory housing skill subdirectories and `SKILL.md` documents:
 ```text
 pkg/system_arms/doc_distiller/
+├── AGENT.md                                     # Arm persona & constraints
 ├── arm.yaml                                     # Arm manifest & capability declarations
 ├── distiller.go                                 # Native execution logic
 └── skills/
+    ├── document-summary/
+    │   └── SKILL.md                             # Dual-mode (Single Document & Directory Index) summary skill
     └── doc_distillation_and_actions/
-        └── SKILL.md                             # Claude-compliant skill document
+        └── SKILL.md                             # Legacy action item extraction skill
 ```
 
 ### 2.3 `SKILL.md` Schema (YAML Frontmatter + Structured Body)
@@ -268,7 +271,7 @@ Octpex supports **Generic Arms** driven completely by configuration (`arm.yaml` 
    arms:
      arm-code-reviewer:
        driver: "generic"
-       manifest_path: "pkg/arms/code_reviewer/arm.yaml"
+       manifest_path: "arms/code_reviewer/arm.yaml"
        replicas: 1
        slm_profile: "qwen2.5-coder-1.5b"
    ```

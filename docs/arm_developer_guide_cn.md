@@ -58,9 +58,12 @@ Octpex 的技能体系严格遵循 **Anthropic 官方定义的 Claude System Pro
 每个 Arm 根目录下建立 `skills/` 目录，按技能 ID 设立独立子目录并编写 `SKILL.md`：
 ```text
 pkg/system_arms/doc_distiller/
+├── AGENT.md                                     # 腕足角色总纲与约束
 ├── arm.yaml                                     # 腕足拓扑与能力清单
 ├── distiller.go                                 # 执行业务代码
 └── skills/
+    ├── document-summary/
+    │   └── SKILL.md                             # 双模式（单文档摘要 & 目录索引）技能文档
     └── doc_distillation_and_actions/
         └── SKILL.md                             # 遵循 Claude 规范的标准技能描述
 ```
@@ -269,7 +272,7 @@ Octpex 支持完全由配置驱动的**通用腕足（Generic Arm）**，只需�
    arms:
      arm-code-reviewer:
        driver: "generic"
-       manifest_path: "pkg/arms/code_reviewer/arm.yaml"
+       manifest_path: "arms/code_reviewer/arm.yaml"
        replicas: 1
        slm_profile: "qwen2.5-coder-1.5b"
    ```

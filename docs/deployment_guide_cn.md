@@ -202,7 +202,7 @@ Octpex 在 `examples/` 目录下提供了四套开箱即用的完整实战代码
 
 演示完全基于 Python SDK 驱动的跨框架同级无缝协作（无需往返中心大模型）：
 - **Arm 1 (Google ADK 诊断腕足)**：分析数据库连接池故障，将结构化诊断报告写入 `sub://sess/diagnosis.json`。
-- **Arm 2 (Microsoft AutoGen 辩论腕足)**：Coder 与 Critic 智能体多轮审议生成修复补丁，写入 `sub://sess/patch.diff`。
+- **Arm 2 (Microsoft Agent Framework 协作腕足)**：Coder 与 Critic 智能体多轮协同生成修复补丁，写入 `sub://sess/patch.diff`。
 - **Arm 3 (LangGraph 状态回归腕足)**：执行状态回归单测并通过 Gate 2 外部硬门禁核验，全程 0 云端 Token 消耗。
 - **运行**：
   ```bash

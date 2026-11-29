@@ -127,7 +127,7 @@ flowchart TD
         ARM_GO["Go Native FSM (Ultra-low memory edge worker)"]
         ARM_ADK["Google ADK (Wrapped Go / Python Agent)"]
         ARM_LG["LangGraph (Wrapped Stateful Subgraph)"]
-        ARM_AUTOGEN["Microsoft AutoGen & Semantic Kernel / CrewAI Team"]
+        ARM_MSAGENT["Microsoft Agent Framework / Semantic Kernel / CrewAI Team"]
     end
     subgraph LAYER1["Interoperability & Protocol Layer (ToolInvocationSPI)"]
         MCP["Model Context Protocol (MCP stdio / HTTP)"]
@@ -149,7 +149,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | **LangGraph** | `GlobalOrchestratorSPI` or `ArmRuntimeAdapterSPI` | Mounts complex cyclic state machines with native `interrupt()` HITL checkpoints at the Brain level, or wraps existing LangGraph subgraphs as specialized edge Arms. |
 | **Google ADK (Go / Python)** | `ArmRuntimeAdapterSPI` | Wraps lightweight ADK agents inside Octo-Arms, pairing ADK's tool/session abstractions with Octpex's local System-1/System-2 reflex loop and Basal Nerve Ring discovery. |
-| **Microsoft AutoGen / Semantic Kernel / Agent Framework** | `ArmRuntimeAdapterSPI` | Encapsulates multi-turn debate/critic groups or enterprise .NET/Python semantic plugins as a single capability-registered Octo-Arm on the bus. |
+| **Microsoft Agent Framework / Semantic Kernel** | `ArmRuntimeAdapterSPI` | Encapsulates multi-turn debate/critic workflows or enterprise .NET/Python semantic plugins as a single capability-registered Octo-Arm on the bus. |
 | **CrewAI** | `ArmRuntimeAdapterSPI` | Mounts role-playing task crews as domain-specific edge ganglia while offloading cross-crew routing and state sharing to the Shared Data Substrate. |
 | **Temporal** | `GlobalOrchestratorSPI` | Backs `Octo-Brain` with durable event-sourced execution for long-running, mission-critical financial or supply-chain workflows. |
 | **MCP & Google A2A** | `ToolInvocationSPI` & `CapabilityRegistry` | Standardizes external tool access via MCP (`stdio` / `HTTP+SSE`) and aligns `ArmManifest` discovery with A2A-compatible peer capability cards. |

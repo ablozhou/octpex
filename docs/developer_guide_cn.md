@@ -442,16 +442,16 @@ print(f"输出内容 : {step_result.output_message}")
 | **跨框架协同** | 局限于 Python 生态，难以与 Go 原生高性能 FSM 联动。 | 统一通过仿生神经信封 `NervousEnvelope` 实现 Go、LangGraph、ADK 异构混部。 |
 | **安全沙箱治理** | 缺乏递归防线，容易出现无限工具调用风暴。 | 权限随跳数单调衰减，物理沙箱施加硬配额与跳数上限（`max_allowed_hops`）。 |
 
-### 3.5 Microsoft AutoGen 集成
+### 3.5 Microsoft Agent Framework 集成
 
-在 Octpex 中，Microsoft AutoGen 多角色审议小组（如 Coder、Critic、Tester）被定义为 **Level 3：多智能体协作组（Multi-Agent Crew）**，通过 `AutoGenArmAdapter` 进行封装：
+在 Octpex 中，Microsoft Agent Framework 多智能体工作流与审议小组（如 Coder、Critic、Tester）被定义为 **Level 3：多智能体协作组（Multi-Agent Crew）**，通过 `MSAgentFrameworkArmAdapter` 进行封装：
 
 ```python
 from octpex import ArmConfig, NervousEnvelope
-from octpex.adapters import AutoGenArmAdapter
+from octpex.adapters import MSAgentFrameworkArmAdapter
 
-def run_autogen_group_chat(context: dict) -> dict:
-    # 模拟 AutoGen GroupChat 多角色审议达成共识
+def run_ms_agent_workflow(context: dict) -> dict:
+    # 运行 Microsoft Agent Framework 多智能体协作工作流
     max_rounds = context.get("max_rounds", 3)
     return {
         "consensus": "安全补丁通过 Critic 审查",
@@ -459,8 +459,8 @@ def run_autogen_group_chat(context: dict) -> dict:
         "rounds_used": 2,
     }
 
-config = ArmConfig(arm_id="arm-autogen-01", capability="security_debate", max_reflex_retries=2)
-adapter = AutoGenArmAdapter(config, run_autogen_group_chat, max_debate_rounds=3)
+config = ArmConfig(arm_id="arm-msagent-01", capability="security_debate", max_reflex_retries=2)
+adapter = MSAgentFrameworkArmAdapter(config, run_ms_agent_workflow, max_rounds=3)
 result = adapter.execute_envelope(incoming_envelope)
 ```
 

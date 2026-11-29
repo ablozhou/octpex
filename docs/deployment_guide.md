@@ -202,7 +202,7 @@ Demonstrates the cross-tier self-evolution distillation loop:
 
 Demonstrates cross-framework lateral peer-to-peer collaboration without central cloud round-trips:
 - **Arm 1 (Google ADK)**: Analyzes database pool alert and writes structured diagnosis to `sub://sess/diagnosis.json`.
-- **Arm 2 (Microsoft AutoGen)**: Coder and Critic agents debate fix and generate code patch at `sub://sess/patch.diff`.
+- **Arm 2 (Microsoft Agent Framework)**: Coder and Critic agents collaborate to generate code patch at `sub://sess/patch.diff`.
 - **Arm 3 (LangGraph + Gate 2)**: Runs stateful regression unit tests, passes Gate 2 verification, and completes workflow with 0 Cloud Tokens.
 - **Run**:
   ```bash

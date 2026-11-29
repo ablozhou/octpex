@@ -127,7 +127,7 @@ flowchart TD
         ARM_GO["Go 原生状态机 (极低内存占用边缘节点)"]
         ARM_ADK["Google ADK (被包裹的 Go / Python 智能体)"]
         ARM_LG["LangGraph (被包裹的有状态局部子图)"]
-        ARM_AUTOGEN["微软 AutoGen & Semantic Kernel / CrewAI 团队"]
+        ARM_MSAGENT["Microsoft Agent Framework & Semantic Kernel / CrewAI 团队"]
     end
     subgraph LAYER1["第一层：互操作协议与沙盒执行层 (ToolInvocationSPI)"]
         MCP["模型上下文协议 (MCP stdio / HTTP)"]
@@ -149,7 +149,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | **LangGraph** | `GlobalOrchestratorSPI` 或 `ArmRuntimeAdapterSPI` | 在大脑层利用其原生 `interrupt()` 检查点驱动带人工审批的全局有环状态图；或在边缘端将现有 LangGraph 子图直接封装为专业腕足节点。 |
 | **Google ADK (Go / Python)** | `ArmRuntimeAdapterSPI` | 将轻量级 ADK 智能体包装进 `Octo-Arm` 内部，把 ADK 简洁的会话/工具抽象与 Octpex 的本地 System-1/System-2 反射弧及根部服务发现结合。 |
-| **Microsoft AutoGen / Semantic Kernel** | `ArmRuntimeAdapterSPI` | 将多智能体辩论群组或 .NET/Python 企业级语义插件封装为一个统一注册能力标签的 `Octo-Arm` 接入总线。 |
+| **Microsoft Agent Framework / Semantic Kernel** | `ArmRuntimeAdapterSPI` | 将多智能体协作工作流或 .NET/Python 企业级语义插件封装为一个统一注册能力标签的 `Octo-Arm` 接入总线。 |
 | **CrewAI** | `ArmRuntimeAdapterSPI` | 将角色扮演型任务团队挂载为领域专属边缘腕足，跨团队路由与大体积中间状态交由根部共享数据基质统一托管。 |
 | **Temporal** | `GlobalOrchestratorSPI` | 为 `Octo-Brain` 提供基于事件溯源的持久化执行保障，适用于跨天级、不可中断的金融或供应链关键业务流。 |
 | **MCP 与 Google A2A** | `ToolInvocationSPI` 与 `CapabilityRegistry` | 外部工具调用全面收口至标准 `MCP`（`stdio` / `HTTP+SSE`），同时让 `ArmManifest` 能力清单兼容 `Google A2A` 智能体卡片规范。 |

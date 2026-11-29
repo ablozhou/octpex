@@ -1,0 +1,7 @@
+[package]
+name = "octpex-rust-weather-arm"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency Rust Octo-Arm example implementing weather query over Octpex HTTP protocol"
+
+[dependencies]

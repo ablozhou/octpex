@@ -441,16 +441,16 @@ print(f"Output Payload  : {step_result.output_message}")
 | **Multi-Framework Interop** | Siloed within Python ecosystem; difficult to coordinate with Go FSMs. | Uniform `NervousEnvelope` protocol enables seamless Go, LangGraph, and ADK mesh. |
 | **Safety Governance** | Unbounded recursive calls unless manually constrained. | Monotonically attenuating capability scopes and hard hop limits (`max_allowed_hops`). |
 
-### 3.5 Microsoft AutoGen Integration
+### 3.5 Microsoft Agent Framework Integration
 
-In Octpex, Microsoft AutoGen multi-agent debate teams (e.g. Coder, Critic, Tester) are encapsulated as **Level 3 (Multi-Agent Crew)** workers using `AutoGenArmAdapter`:
+In Octpex, Microsoft Agent Framework multi-agent workflows and debate teams (e.g. Coder, Critic, Tester) are encapsulated as **Level 3 (Multi-Agent Crew)** workers using `MSAgentFrameworkArmAdapter`:
 
 ```python
 from octpex import ArmConfig, NervousEnvelope
-from octpex.adapters import AutoGenArmAdapter
+from octpex.adapters import MSAgentFrameworkArmAdapter
 
-def run_autogen_group_chat(context: dict) -> dict:
-    # Simulates AutoGen GroupChat consensus resolution
+def run_ms_agent_workflow(context: dict) -> dict:
+    # Runs a Microsoft Agent Framework multi-agent orchestration workflow
     max_rounds = context.get("max_rounds", 3)
     return {
         "consensus": "Security fix reviewed and approved",
@@ -458,8 +458,8 @@ def run_autogen_group_chat(context: dict) -> dict:
         "rounds_used": 2,
     }
 
-config = ArmConfig(arm_id="arm-autogen-01", capability="security_debate", max_reflex_retries=2)
-adapter = AutoGenArmAdapter(config, run_autogen_group_chat, max_debate_rounds=3)
+config = ArmConfig(arm_id="arm-msagent-01", capability="security_debate", max_reflex_retries=2)
+adapter = MSAgentFrameworkArmAdapter(config, run_ms_agent_workflow, max_rounds=3)
 result = adapter.execute_envelope(incoming_envelope)
 ```
 

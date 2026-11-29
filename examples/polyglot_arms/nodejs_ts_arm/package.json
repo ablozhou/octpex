@@ -1,0 +1,14 @@
+{
+  "name": "octpex-ts-weather-arm",
+  "version": "1.0.0",
+  "description": "TypeScript/Node.js Octo-Arm example implementing weather query over Octpex HTTP protocol",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node arm.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "@types/node": "^22.0.0"
+  }
+}

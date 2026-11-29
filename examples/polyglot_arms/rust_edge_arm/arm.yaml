@@ -1,0 +1,22 @@
+arm:
+  id: "arm-rust-weather"
+  role_name: "Rust Weather Query Arm"
+  runtime_adapter: "rust-native"
+  hardware_tier: "TIER_0_CPU_EDGE"
+  endpoint: "http://127.0.0.1:8084"
+
+capabilities:
+  - name: "get_current_temperature"
+    description: "Returns current temperature and weather condition for a given city (unit: c, f, or dual)."
+    required_parameters:
+      - "location"
+    optional_parameters:
+      - "unit"
+
+skills:
+  - id: "weather_query_rust"
+    name: "Weather Query (Rust)"
+    category: "utility/weather"
+    parent_category: "utility"
+    description: "Queries current weather for a city in Celsius, Fahrenheit, or Dual mode."
+    file: "skills/weather_query/SKILL.md"
